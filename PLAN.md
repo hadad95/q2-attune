@@ -120,7 +120,7 @@ Turning answers into EQ:
 - Preamp stays Auto.
 
 Strength:
-- The calibration applies at a **Strength** from 0 to 100%, defaulting to 50%, in 10% steps. It scales the fitted filters' gains, and is set on the result screen and in Tuning's Calibration row (heard on the song).
+- The calibration applies at a **Strength** from 0 to 100%, defaulting to 50%, in 10% steps. It scales the fitted filters' gains, and is set on the result screen and in Tuning's Calibration row (heard on the song). The result screen also has **Apply to Pod's EQ**, which sends the same preset as the page's Apply (the calibration at its strength, then the profile's Tuning sliders), so the user needn't go back to the page.
 - Equal-loudness matching of noise bands is not a proven target, so it stays adjustable.
 - Don't present it as a hearing test or anything medical.
 

@@ -8,7 +8,8 @@
  * comparisons interleaved: each band against its neighbour, and a few against 1 kHz. Return opens
  * a menu to resume, start over or leave. At the end the sound goes back (the music paused where
  * it was), the bands' matches are solved from every comparison, fitted and saved, and the result
- * shows with its Strength, compared with the calibration before. */
+ * shows with its Strength, compared with the calibration before, and can be applied to Pod's EQ
+ * from there. */
 #include "attune.h"
 #include "calib.h"
 #include "screen.h"
@@ -32,7 +33,7 @@
 enum { ST_INTRO, ST_TEST, ST_MENU, ST_RESULT, ST_FAIL };
 enum { I_REF, I_START, INTRO };
 enum { M_RESUME, M_RESTART, M_LEAVE, MENU };
-enum { R_STRENGTH, R_DONE, R_DISCARD, RESULT };
+enum { R_STRENGTH, R_APPLY, R_DONE, R_DISCARD, RESULT };
 
 static volatile sig_atomic_t quit;
 static void on_term(int sig) {
@@ -52,6 +53,8 @@ static struct {
     long long auto_at;     /* when the next comparison plays by itself; 0 none */
     calib_t res, prev;
     int have_prev;
+    eq_t apply;            /* the result's Apply to Pod's EQ */
+    int applied;           /* on Pod's EQ, at the strength shown */
     char note[160], toast[128];
     long long toast_until;
 } cs;
@@ -267,10 +270,13 @@ static void draw_result(void) {
     bar_t b = { 0, 100, 0, cs.res.strength };
     snprintf(val, sizeof val, "%d%%", cs.res.strength);
     list_row(ROW_Y, cs.sel == R_STRENGTH, cs.taken, "Strength", val, &b);
-    list_row(ROW_Y + ROW_H, cs.sel == R_DONE, 0, "Done", 0, 0);
-    list_row(ROW_Y + 2 * ROW_H, cs.sel == R_DISCARD, 0, "Discard this calibration", 0, 0);
-    static const char *const L[] = { "Saved, but not on Pod's EQ yet.", "Choose Apply on Attune's page to use it." };
-    para(ROW_Y + 3 * ROW_H + 10, L, 2, 15, HINT);
+    list_row(ROW_Y + R_APPLY * ROW_H, cs.sel == R_APPLY, 0, "Apply to Pod's EQ",
+             cs.apply.state == EQ_WAITING ? "Applying\xe2\x80\xa6" : 0, 0);
+    list_row(ROW_Y + R_DONE * ROW_H, cs.sel == R_DONE, 0, "Done", 0, 0);
+    list_row(ROW_Y + R_DISCARD * ROW_H, cs.sel == R_DISCARD, 0, "Discard this calibration", 0, 0);
+    static const char *const SAVED[] = { "Saved, but not on Pod's EQ yet.", "Apply puts it there, with your Tuning sliders." };
+    static const char *const ON[] = { "On Pod's EQ now,", "with your Tuning sliders." };
+    para(ROW_Y + RESULT * ROW_H + 8, cs.applied ? ON : SAVED, 2, 15, HINT);
     footer(cs.taken ? "Wheel: adjust \xc2\xb7 Centre: done" : "Centre: choose \xc2\xb7 Return: done");
 }
 
@@ -303,6 +309,18 @@ static void volume_step(int d) {
 
 static void strength_save(void) {
     if (cs.strength_changed && calib_save(&cs.res, 0)) cs.strength_changed = 0;
+}
+
+/* Apply: the calibration at its strength, then the profile's Tuning sliders, as the page's
+ * Apply sends; Q2 Pod's answer comes in the run's loop. */
+static void apply(void) {
+    char text[4096];
+    double v[SLIDERS];
+    if (cs.apply.state == EQ_WAITING) return;
+    strength_save();
+    tuning_load(v);
+    if (!profile_text(&cs.res, v, text, sizeof text) || !eq_send(&cs.apply, text)) toast("Couldn't ask Q2 Pod");
+    else LOG("calibrate: applying at %d%%", cs.res.strength);
 }
 
 static void answer(int ans) {
@@ -351,7 +369,9 @@ static void centre(void) {
         if (cs.sel == R_STRENGTH) {
             if (cs.taken) strength_save();
             cs.taken = !cs.taken;
-        } else if (cs.sel == R_DONE)
+        } else if (cs.sel == R_APPLY)
+            apply();
+        else if (cs.sel == R_DONE)
             strength_save(), quit = 1;
         else
             calib_discard(), quit = 1;
@@ -378,7 +398,7 @@ static void wheel(int n) {
     if (cs.st == ST_RESULT && cs.taken) {
         int v = cs.res.strength + n * STRENGTH_STEP;
         v = v < 0 ? 0 : v > 100 ? 100 : v;
-        if (v != cs.res.strength) cs.res.strength = v, cs.strength_changed = 1;
+        if (v != cs.res.strength) cs.res.strength = v, cs.strength_changed = 1, cs.applied = 0;
     } else if (rows)
         cs.sel = cs.sel + n < 0 ? 0 : cs.sel + n >= rows ? rows - 1 : cs.sel + n;
     cs.dirty = 1;
@@ -440,10 +460,26 @@ int calibrate_main(int argc, char **argv) {
         int now = playing() || mono_ms() < cs.volume_until;
         if (cs.dirty || now || was) draw(); /* the lights and the volume box, and once after */
         was = now;
-        int wait = now ? FRAME_MS : cs.toast[0] ? 100 : 1000;
+        int wait = now ? FRAME_MS : cs.toast[0] || cs.apply.state == EQ_WAITING ? 100 : 1000;
         if (cs.auto_at) wait = (int)fmax(1, fmin(wait, cs.auto_at - mono_ms()));
         if (screen_wait(wait, &e)) input(&e), last = mono_ms();
         if (cs.st == ST_TEST && cs.kind == T_PAIR && !cs.heard && !playing()) cs.heard = 1, cs.dirty = 1;
+        if (cs.apply.state == EQ_WAITING) {
+            int st = eq_poll(&cs.apply);
+            if (st == EQ_OK) {
+                prof_t prof;
+                char t[96];
+                profile_active(&prof);
+                snprintf(t, sizeof t, "Applied %s to Pod's EQ", prof.name);
+                cs.applied = 1, toast(t);
+            } else if (st == EQ_ERROR) {
+                char t[160];
+                snprintf(t, sizeof t, "Pod's EQ: %s", cs.apply.why);
+                toast(t);
+            } else if (st == EQ_TIMEOUT)
+                toast("Q2 Pod didn't answer");
+            if (st != EQ_WAITING) cs.dirty = 1;
+        }
         if (cs.toast[0] && mono_ms() > cs.toast_until) cs.toast[0] = 0, cs.dirty = 1;
         if (cs.sounding && *preview_error()) {
             snprintf(cs.note, sizeof cs.note, "%s", preview_error());
@@ -453,6 +489,7 @@ int calibrate_main(int argc, char **argv) {
     }
     if (cs.st == ST_RESULT) strength_save();
     sound_end();
+    free(cs.apply.text);
     free(tones.ref);
     for (int i = 0; i < CAL_BANDS; ++i) free(tones.test[i]);
     screen_close();
