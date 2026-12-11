@@ -331,7 +331,7 @@ static void apply(void) {
     if (cs.apply.state == EQ_WAITING) return;
     strength_save();
     tuning_load(v);
-    if (!profile_text(&cs.res, v, text, sizeof text) || !eq_send(&cs.apply, text)) toast("Couldn't ask Q2 Pod");
+    if (!profile_text(&cs.res, v, text, sizeof text) || !eq_apply(&cs.apply, text)) toast("Couldn't ask Q2 Pod");
     else LOG("calibrate: applying at %d%%", cs.res.strength);
 }
 
@@ -480,9 +480,10 @@ int calibrate_main(int argc, char **argv) {
             int st = eq_poll(&cs.apply);
             if (st == EQ_OK) {
                 prof_t prof;
-                char t[96];
+                char t[160];
                 profile_active(&prof);
-                snprintf(t, sizeof t, "Applied %s to Pod's EQ", prof.name);
+                snprintf(t, sizeof t, "Applied %s%s", prof.name,
+                         cs.apply.backed_up ? "\nOld EQ saved: EQ/before_attune.txt" : " to Pod's EQ");
                 cs.applied = 1, toast(t);
             } else if (st == EQ_ERROR) {
                 char t[160];
@@ -501,7 +502,7 @@ int calibrate_main(int argc, char **argv) {
     }
     if (cs.st == ST_RESULT) strength_save();
     sound_end();
-    free(cs.apply.text);
+    free(cs.apply.text), free(cs.apply.pending);
     free(tones.ref);
     for (int i = 0; i < CAL_BANDS; ++i) free(tones.test[i]);
     screen_close();

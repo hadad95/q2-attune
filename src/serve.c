@@ -130,7 +130,7 @@ static const char *eq_line(rep_t *r, char *out, size_t n) {
         } else
             snprintf(out, n, "%s", !strcmp(q->mode, "3eq") ? "Simple (3EQ) on" : "Off");
         break;
-    case EQ_ERROR: snprintf(out, n, "Error: %s", q->why); break;
+    case EQ_ERROR: snprintf(out, n, "Error: %.100s", q->why); break;
     case EQ_TIMEOUT: snprintf(out, n, "Q2 Pod didn't answer"); break;
     default:
         snprintf(out, n, "Reading\xe2\x80\xa6");
@@ -270,13 +270,14 @@ static void apply(rep_t *r) {
     tuning_load(v), calib_load(&cal);
     if (q->state == EQ_WAITING) /* the page's own get: its answer first */
         while (eq_poll(q) == EQ_WAITING) usleep(50000);
-    if (!profile_text(&cal, v, text, sizeof text) || !eq_send(q, text))
+    if (!profile_text(&cal, v, text, sizeof text) || !eq_apply(q, text))
         return fail(r, "error", "Couldn't ask Q2 Pod");
     while (eq_poll(q) == EQ_WAITING) usleep(50000);
     if (q->state == EQ_OK) {
         prof_t p;
         profile_active(&p);
-        snprintf(r->msg, sizeof r->msg, "Applied %.40s to Pod's EQ", p.name);
+        if (q->backed_up) snprintf(r->msg, sizeof r->msg, "Applied. The EQ before is in EQ/before_attune.txt");
+        else snprintf(r->msg, sizeof r->msg, "Applied %.40s to Pod's EQ", p.name);
     }
     else if (q->state == EQ_ERROR)
         snprintf(r->msg, sizeof r->msg, "Pod's EQ: %.50s", q->why);

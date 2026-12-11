@@ -38,7 +38,7 @@ int eq_send(eq_t *q, const char *body) {
         LOG("eq: can't write %s", path);
         return 0;
     }
-    q->state = EQ_WAITING, q->sent = mono_ms(), q->get = !strcmp(body, "get");
+    q->state = EQ_WAITING, q->sent = mono_ms(), q->get = !strcmp(body, "get"), q->apply = 0;
     /* a preset's first line is enough to know it by; a "get", asked for each page, goes unlogged
      * till its answer, which is one line */
     if (!q->get)
@@ -72,6 +72,38 @@ int eq_answer(eq_t *q, const char *done) {
     return 1;
 }
 
+/* An eq_apply's step, once an answer is in: after the get, keep the PEQ and send the preset;
+ * after the preset, record what Pod now has. */
+static void apply_next(eq_t *q) {
+    char *preset = q->pending;
+    q->pending = 0;
+    if (!q->get) { /* the preset's answer */
+        q->apply = 0;
+        if (q->state == EQ_OK) peq_applied(q->text);
+        return;
+    }
+    if (q->state == EQ_OK && preset) {
+        int saved = 0;
+        if (!peq_backup(q->text, &saved)) {
+            q->state = EQ_ERROR, q->apply = 0;
+            snprintf(q->why, sizeof q->why, "unchanged, as before_attune.txt couldn't be saved");
+        } else {
+            q->backed_up = saved, q->state = EQ_IDLE;
+            if (eq_send(q, preset)) q->apply = 1;
+            else q->state = EQ_ERROR, snprintf(q->why, sizeof q->why, "couldn't be asked");
+        }
+    } else
+        q->apply = 0; /* the get failed: nothing sent */
+    free(preset);
+}
+
+int eq_apply(eq_t *q, const char *preset) {
+    char *p = strdup(preset);
+    if (!p || !eq_send(q, "get")) return free(p), 0;
+    free(q->pending), q->pending = p, q->apply = 1, q->backed_up = 0;
+    return 1;
+}
+
 int eq_poll(eq_t *q) {
     char path[PATH_N];
     if (q->state != EQ_WAITING) return q->state;
@@ -89,6 +121,7 @@ int eq_poll(eq_t *q) {
         LOG("eq: %s not answered in %d ms", q->seq, EQ_WAIT_MS);
     }
     free(done);
+    if (q->apply && q->state != EQ_WAITING) apply_next(q);
     return q->state;
 }
 

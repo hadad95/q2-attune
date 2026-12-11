@@ -327,6 +327,35 @@ void card_root(char *out, size_t n) {
     if (slash && slash != out) *slash = 0;
 }
 
+/* ---- Pod's PEQ before Attune's -------------------------------------------------------------- */
+
+#define APPLIED_FILE "applied.txt"   /* in app_dir: the PEQ Attune's last Apply left */
+#define BACKUP_FILE "before_attune.txt" /* in the card's EQ folder, for Pod's EQ page to import */
+
+int peq_backup(const char *peq, int *saved) {
+    char path[PATH_N + 32], dir[PATH_N + 4];
+    *saved = 0;
+    if (!strstr(peq, "Filter")) return 1; /* nothing to keep */
+    snprintf(path, sizeof path, "%s/" APPLIED_FILE, app_dir);
+    char *last = file_get(path, 0);
+    int ours = last && !strcmp(last, peq);
+    free(last);
+    if (ours) return 1;
+    card_root(dir, PATH_N);
+    strcat(dir, "/EQ");
+    mkdir(dir, 0755);
+    snprintf(path, sizeof path, "%s/" BACKUP_FILE, dir);
+    int ok = file_put(path, peq, strlen(peq), 1);
+    LOG("store: Pod's PEQ before Attune's %s %s", ok ? "saved to" : "couldn't be saved to", path);
+    return *saved = ok;
+}
+
+void peq_applied(const char *peq) {
+    char path[PATH_N];
+    snprintf(path, sizeof path, "%s/" APPLIED_FILE, app_dir);
+    if (!file_put(path, peq, strlen(peq), 1)) LOG("store: can't write %s", path);
+}
+
 /* ---- The calibration ----------------------------------------------------------------------- */
 
 /* fit: the filters fitted too, as the preset needs; without, the date, strength and matches alone */

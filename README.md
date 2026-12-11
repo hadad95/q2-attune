@@ -35,7 +35,7 @@ The page lists, from top to bottom:
 | **Reset calibration** | Stops using your calibration (it's kept as the one before). Shown only when you have one. |
 | **Preview song** | Picks the song Tuning plays: browse the card, or use the song playing now. |
 | **Tuning** | Opens the sliders. |
-| **Apply** | Sends your calibration and Tuning to Pod's EQ. |
+| **Apply** | Sends your calibration and Tuning to Pod's EQ. The EQ it replaces, if it isn't Attune's, is saved first as `/mnt/mmc/EQ/before_attune.txt`, which Pod's EQ page can import to undo it. |
 | **Save to EQ folder** | Writes the preset to `/mnt/mmc/EQ/Attune - <profile>.txt`, for Pod's EQ page to import. |
 | **About** | The version and credits. |
 
@@ -92,6 +92,7 @@ In `/mnt/mmc/.attune/`:
 | `profiles/<name>/calib.txt.1` | The calibration before it |
 | `profile.txt` | Which profile is in use |
 | `preview.txt` | The path of your preview song (shared by all profiles) |
+| `applied.txt` | The EQ Attune's last Apply left on Pod, so a second Apply doesn't overwrite `before_attune.txt` with Attune's own |
 | `attune.log` | A log of what Attune did, capped in size. The Q2 has no shell, so this is how to debug on the device: include it in bug reports. |
 
 ## Building

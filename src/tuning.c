@@ -150,7 +150,7 @@ static void press(void) {
         break;
     case A_APPLY:
         if (vs.apply.state == EQ_WAITING) break;
-        if (!profile_text(&cal, vs.v, text, sizeof text) || !eq_send(&vs.apply, text)) toast("Couldn't ask Q2 Pod");
+        if (!profile_text(&cal, vs.v, text, sizeof text) || !eq_apply(&vs.apply, text)) toast("Couldn't ask Q2 Pod");
         save_changes();
         break;
     case A_SAVE:
@@ -293,9 +293,10 @@ int tuning_main(int argc, char **argv) {
             int st = eq_poll(&vs.apply);
             if (st == EQ_OK) {
                 prof_t prof;
-                char t[96];
+                char t[160];
                 profile_active(&prof);
-                snprintf(t, sizeof t, "Applied %s to Pod's EQ", prof.name);
+                snprintf(t, sizeof t, "Applied %s%s", prof.name,
+                         vs.apply.backed_up ? "\nOld EQ saved: EQ/before_attune.txt" : " to Pod's EQ");
                 toast(t);
             }
             else if (st == EQ_ERROR) {
@@ -310,7 +311,7 @@ int tuning_main(int argc, char **argv) {
     }
     save_changes();
     preview_stop(), sound_give();
-    free(vs.apply.text);
+    free(vs.apply.text), free(vs.apply.pending);
     /* the last frame stays on screen until Q2 Pod draws its page again */
     screen_close();
     LOG("tuning: end");

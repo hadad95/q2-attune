@@ -392,7 +392,7 @@ static void check_handover(void) {
 
 /* The page's Tuning row and its actions, with Q2 Pod's EQ answer played by a child. */
 static void check_page_tuning(void) {
-    char app[PATH_N];
+    char app[PATH_N], want_applied[PATH_N + 16];
     snprintf(app, sizeof app, "%s/card/.attune", dir);
     paths_init(app);
     reset_eq();
@@ -406,17 +406,26 @@ static void check_page_tuning(void) {
     ask("Q2SPOT/1\n2\tmenu\n");
     CHECK(strstr(reply, "screen\ttuning\tTuning\t2 sliders set\t"));
 
+    /* Q2 Pod: each new request answered; it keeps its PEQ, the user's at first, which a preset
+     * replaces and a get gives back */
+    static const char USER_PEQ[] = "Filter 1: ON PK Fc 500 Hz Gain -3 dB Q 1\n";
+    char eqp[PATH_N + 32], bak[PATH_N + 32], *b;
+    snprintf(eqp, sizeof eqp, "%s/q2-attune.eq", dir);
+    snprintf(bak, sizeof bak, "%s/card/EQ/before_attune.txt", dir), unlink(bak);
+    snprintf(want_applied, sizeof want_applied, "%s/applied.txt", app), unlink(want_applied);
+    unlink(eqp);
     pid_t pid = fork();
-    if (!pid) { /* Q2 Pod: each new request answered, a preset echoed back */
-        char path[PATH_N], done[PATH_N], seen[64] = "";
-        snprintf(path, sizeof path, "%s/q2-attune.eq", dir);
+    if (!pid) {
+        char done[PATH_N], seen[64] = "", peq[4096];
         snprintf(done, sizeof done, "%s/q2-attune.eq.done", dir);
-        for (long long end = mono_ms() + 4000; mono_ms() < end; usleep(20000)) {
-            char *s = file_get(path, 0), ans[8192];
+        snprintf(peq, sizeof peq, "%s", USER_PEQ);
+        for (long long end = mono_ms() + 8000; mono_ms() < end; usleep(20000)) {
+            char *s = file_get(eqp, 0), ans[8192];
             if (s && strncmp(s, seen, strlen(s) < 63 ? strlen(s) : 63)) {
                 size_t sl = strcspn(s, "\n");
                 snprintf(seen, sizeof seen, "%.*s", (int)sl, s);
-                snprintf(ans, sizeof ans, "%s ok\nmode peq\n%s", seen, strcmp(s + sl, "\nget") ? s + sl + 1 : "");
+                if (strcmp(s + sl, "\nget")) snprintf(peq, sizeof peq, "%s", s + sl + 1);
+                snprintf(ans, sizeof ans, "%s ok\nmode peq\n%s", seen, peq);
                 file_put(done, ans, strlen(ans), 0);
             }
             free(s);
@@ -426,12 +435,37 @@ static void check_page_tuning(void) {
     char logp[PATH_N + 16], *lg;
     snprintf(logp, sizeof logp, "%s/attune.log", app_dir), unlink(logp);
     ask("Q2SPOT/1\n3\tapply\n");
-    CHECK(strstr(reply, "Q2SPOT/1\n3\tok\tApplied Default to Pod's EQ\t\n") == reply);
+    /* the first Apply keeps the user's PEQ, and says where */
+    CHECK(strstr(reply, "Q2SPOT/1\n3\tok\tApplied. The EQ before is in EQ/before_attune.txt\t\n") == reply);
+    CHECK((b = file_get(bak, 0)) && !strcmp(b, USER_PEQ));
+    free(b);
     /* an Apply's answer: the whole PEQ in the log */
     CHECK((lg = file_get(logp, 0)) && strstr(lg, " set ok, mode peq, 2 bands on") && strstr(lg, "LSC Fc 60 Hz"));
     free(lg);
     CHECK(serve_eq.state == EQ_OK && peq_bands_on(serve_eq.text) == 2 &&
           strstr(serve_eq.text, "LSC Fc 60 Hz Gain 2 dB"));
+    /* again: Pod's PEQ is Attune's own now, so the user's stays kept */
+    v[1] = 3, tuning_save(v);
+    ask("Q2SPOT/1\n6\tapply\n");
+    CHECK(strstr(reply, "Q2SPOT/1\n6\tok\tApplied Default to Pod's EQ\t\n") == reply);
+    CHECK((b = file_get(bak, 0)) && !strcmp(b, USER_PEQ) && strstr(serve_eq.text, "Gain 3 dB"));
+    free(b);
+    /* a PEQ changed since on Pod's EQ page: kept in its place */
+    CHECK(file_put(want_applied, "Filter 1: ON PK Fc 9 Hz Gain 1 dB Q 1\n", 38, 0));
+    ask("Q2SPOT/1\n7\tapply\n");
+    CHECK(strstr(reply, "EQ/before_attune.txt") && (b = file_get(bak, 0)) && strstr(b, "Gain 3 dB"));
+    free(b);
+    /* one that can't be kept: Pod's EQ left alone */
+    CHECK(file_put(want_applied, "x", 1, 0));
+    unlink(bak), mkdir(bak, 0755); /* a folder in its place: unwritable */
+    v[1] = 4, tuning_save(v);
+    ask("Q2SPOT/1\n8\tapply\n");
+    CHECK(strstr(reply, "\tok\tPod's EQ: unchanged, as before_attune.txt couldn't be saved\t"));
+    CHECK(serve_eq.state == EQ_ERROR);
+    CHECK(eq_send(&serve_eq, "get"));
+    for (int i = 0; i < 100 && eq_poll(&serve_eq) == EQ_WAITING; ++i) usleep(50000);
+    CHECK(serve_eq.state == EQ_OK && strstr(serve_eq.text, "Gain 3 dB")); /* still the one before */
+    rmdir(bak);
     kill(pid, SIGTERM), waitpid(pid, 0, 0);
 
     ask("Q2SPOT/1\n4\tsave\n");
