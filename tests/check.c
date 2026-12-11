@@ -826,7 +826,7 @@ static void check_preview_song(void) {
     unlink(strcat(strcpy(p, dir), "/q2-player"));
 
     ask("Q2SPOT/1\n1\tmenu\n");
-    CHECK(strstr(reply, "list\tsong\tPreview song\tNone yet: choose one for Tuning\t"));
+    CHECK(strstr(reply, "list\tsong\tPreview song\tNone: Tuning plays the song that's on\t"));
     /* the card's root: folders, then songs, no hidden folder, no other file, nothing playing */
     ask("Q2SPOT/1\n2\tsong\n");
     char *a = strstr(reply, "\ta folder\t"), *b = strstr(reply, "\tB Folder\t"), *c = strstr(reply, "\tA\t"),
@@ -844,6 +844,22 @@ static void check_preview_song(void) {
     ask("Q2SPOT/1\n3\tsong\n");
     snprintf(want, sizeof want, "action\tpick\tUse the song playing now\tZed\t%s/z.flac\t", card);
     CHECK(strstr(reply, "\n3\tok\t\t\n") && strstr(reply, want) && strstr(reply, want) < strstr(reply, "\ta folder\t"));
+    /* Tuning's song when none is chosen: the one playing or paused, from its place in its track */
+    {
+        char sp[PATH_N], st[64];
+        double at = -1, end = -1;
+        CHECK(playing_song(sp, sizeof sp, st, sizeof st, &at, &end) && !strcmp(st, "Zed") && at == 0 && end == 0);
+        snprintf(want, sizeof want, "status=paused\npath=%s/z.flac\ntitle=Zed\nsec=42\nlen=200\n", card);
+        put("q2-player", want);
+        CHECK(playing_song(sp, sizeof sp, st, sizeof st, &at, &end) && at == 42 && end == 0);
+        /* a CUE track: its place counted from the track's start, which is 60 s into the file */
+        snprintf(want, sizeof want, "status=playing\npath=%s/z.flac\ntitle=Zed\ncuestart=60000\ncueend=240000\nsec=30\n", card);
+        put("q2-player", want);
+        CHECK(playing_song(sp, sizeof sp, st, sizeof st, &at, &end) && at == 90 && end == 240);
+        snprintf(want, sizeof want, "status=stopped\npath=%s/z.flac\ntitle=Zed\n", card);
+        put("q2-player", want);
+        CHECK(!playing_song(sp, sizeof sp, st, sizeof st, &at, &end));
+    }
     put("q2-player", "status=playing\npath=/elsewhere/x.flac\ntitle=X\n");
     ask("Q2SPOT/1\n4\tsong\n");
     CHECK(!strstr(reply, "playing now"));

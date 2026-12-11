@@ -169,7 +169,7 @@ static void menu(rep_t *r) {
     if (preview_song(song, sizeof song)) song_name(song, name, sizeof name);
     row(r, "screen", "calibrate", "Calibrate", cal_sub, "");
     if (cal.have) row(r, "action", "uncal", "Reset calibration", "Stop using this calibration", "");
-    row(r, "list", "song", "Preview song", preview_song(song, sizeof song) ? name : "None yet: choose one for Tuning", "");
+    row(r, "list", "song", "Preview song", preview_song(song, sizeof song) ? name : "None: Tuning plays the song that's on", "");
     row(r, "screen", "tuning", "Tuning", set ? sub : "Flat", "");
     row(r, "action", "apply", "Apply", cal.have ? "Send calibration and Tuning to Pod's EQ" : "Send Tuning to Pod's EQ", "");
     row(r, "action", "save", "Save to EQ folder", export_name(), "");
@@ -317,10 +317,10 @@ static int on_card(const char *path, char *out) {
     return !strncmp(out, rr, n) && (out[n] == 0 || out[n] == '/');
 }
 
-/* The song the player has, when it's on the card (player=1's state). */
-static int playing_song(char *path, size_t n, char *title, size_t tn) {
+int playing_song(char *path, size_t n, char *title, size_t tn, double *at_s, double *end_s) {
     char f[PATH_N], *s;
     int on = 0;
+    double sec = 0, cs = 0, ce = 0;
     *path = *title = 0;
     snprintf(f, sizeof f, "%s/q2-player", tmp_dir);
     if (!(s = file_get(f, 0))) return 0;
@@ -330,8 +330,15 @@ static int playing_song(char *path, size_t n, char *title, size_t tn) {
         if (!strcmp(l, "status=playing") || !strcmp(l, "status=paused")) on = 1;
         else if (!strncmp(l, "path=", 5)) snprintf(path, n, "%s", l + 5);
         else if (!strncmp(l, "title=", 6)) snprintf(title, tn, "%s", l + 6);
+        else if (!strncmp(l, "sec=", 4)) sec = atof(l + 4);
+        else if (!strncmp(l, "cuestart=", 9)) cs = atof(l + 9) / 1000;
+        else if (!strncmp(l, "cueend=", 7)) ce = atof(l + 7) / 1000;
     }
     free(s);
+    /* sec counts from the track's start, a CUE track's too; cuestart and cueend (ms) place the
+     * track in its file */
+    if (at_s) *at_s = cs + (sec > 0 ? sec : 0);
+    if (end_s) *end_s = ce > cs ? ce : 0;
     char real[PATH_MAX];
     return on && *path && on_card(path, real) && song_file(path);
 }
@@ -393,7 +400,7 @@ static void song_level(rep_t *r, int args, char **a) {
     const char *cur = args && a[args - 1][0] != '/' ? a[args - 1] : 0;
     int from = cur ? atoi(cur) : 0;
     card_root(root, sizeof root);
-    if (!dir && !from && playing_song(path, sizeof path, title, sizeof title)) {
+    if (!dir && !from && playing_song(path, sizeof path, title, sizeof title, 0, 0)) {
         char name[256];
         song_name(path, name, sizeof name);
         row(r, "action", "pick", "Use the song playing now", *title ? title : name, path);

@@ -63,7 +63,7 @@ How it works: 10 bands from 2 to 16 kHz, compared in 13 pairs. Most pairs are ne
 
 ### Tuning
 
-Choose a song in the **Preview song** row on Attune's page first. Tuning pauses your music and plays the preview song from its start, looping, through Attune's own filters with your calibration.
+Tuning pauses your music and plays the song chosen in the **Preview song** row on Attune's page, from its start, looping, through Attune's own filters with your calibration. With none chosen, it plays the song you were listening to, from where you were, and says so.
 
 - The wheel moves between sliders. Centre takes one, the wheel steps it by 0.5 dB, and Centre or Return lets go.
 - Play/Pause pauses the preview. `<` and `>` set the volume.

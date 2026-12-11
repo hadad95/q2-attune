@@ -95,6 +95,10 @@ int preview_song(char *out, size_t n);
 int preview_song_set(const char *path);
 void song_name(const char *path, char *out, size_t n); /* its file name less the extension */
 int song_file(const char *name);                       /* 1 for an audio file's name */
+/* The song the player has, playing or paused, when it's on the card (player=1's state): its path,
+ * title, its place in the file (s; a CUE track's start added) and its track's end in the file (0:
+ * the file's end). 1 when there is one. */
+int playing_song(char *path, size_t n, char *title, size_t tn, double *at_s, double *end_s);
 void card_root(char *out, size_t n);                   /* app_dir's parent: /mnt/mmc */
 int card_full(void);          /* 1 when the card has less than 256 KB free */
 const char *write_error(void); /* why a write failed, for a toast: the card full, or not */

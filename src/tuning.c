@@ -223,15 +223,22 @@ static int hold_sound(void) {
 }
 
 static void preview_begin(void) {
-    char path[PATH_N], name[256];
+    char path[PATH_N], name[256], title[256];
+    double at = 0, end = 0;
+    int current = 0; /* the song that was playing, no preview song being chosen */
     if (!has_cap("audio2")) {
         snprintf(vs.note, sizeof vs.note, "No preview: needs Q2 Pod 2.0.0 or later");
         return;
     }
     if (!preview_song(path, sizeof path)) {
-        snprintf(vs.note, sizeof vs.note, "No preview song: choose one in Preview song");
-        vs.no_song = 1, hold_sound();
-        return;
+        /* none chosen: the song that was playing, from where it was, within its track */
+        if (!has_cap("player") || !playing_song(path, sizeof path, title, sizeof title, &at, &end)) {
+            snprintf(vs.note, sizeof vs.note, "No preview song: choose one in Preview song");
+            vs.no_song = 1, hold_sound();
+            return;
+        }
+        current = 1;
+        LOG("tuning: no preview song: the one playing, %s, from %.0f s", path, at);
     }
     if (access(path, R_OK)) {
         snprintf(vs.note, sizeof vs.note, "No preview: the preview song isn't on the card");
@@ -240,19 +247,20 @@ static void preview_begin(void) {
         return;
     }
     song_name(path, name, sizeof name);
-    snprintf(vs.song, sizeof vs.song, "%s", name);
+    snprintf(vs.song, sizeof vs.song, "%s", current && *title ? title : name);
     snprintf(vs.note, sizeof vs.note, "Starting the preview\xe2\x80\xa6");
     draw();
     if (!hold_sound()) {
         snprintf(vs.note, sizeof vs.note, "No preview: Q2 Pod kept the sound");
         return;
     }
-    if (!preview_start(path, 0, 0)) {
+    if (!preview_start(path, at, end)) {
         snprintf(vs.note, sizeof vs.note, "No preview: %s", *preview_error() ? preview_error() : "it couldn't start");
         preview_stop();
         return;
     }
     vs.previewing = 1;
+    if (current) toast("Tuning with the song that was playing\nNo preview song is chosen");
     if (has_cap("volume") && screen_input_ok()) volume_ask("?\n");
 }
 
