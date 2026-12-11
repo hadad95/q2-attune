@@ -38,10 +38,12 @@ int eq_send(eq_t *q, const char *body) {
         LOG("eq: can't write %s", path);
         return 0;
     }
-    q->state = EQ_WAITING, q->sent = mono_ms();
-    /* a preset's first line is enough to know it by */
-    LOG("eq: sent %s: %.*s%s", q->seq, (int)strcspn(body, "\r\n"), body,
-        body[strcspn(body, "\r\n")] ? " ..." : "");
+    q->state = EQ_WAITING, q->sent = mono_ms(), q->get = !strcmp(body, "get");
+    /* a preset's first line is enough to know it by; a "get", asked for each page, goes unlogged
+     * till its answer, which is one line */
+    if (!q->get)
+        LOG("eq: sent %s: %.*s%s", q->seq, (int)strcspn(body, "\r\n"), body,
+            body[strcspn(body, "\r\n")] ? " ..." : "");
     return 1;
 }
 
@@ -76,10 +78,10 @@ int eq_poll(eq_t *q) {
     eq_path(path, ".done");
     char *done = file_get(path, 0);
     if (done && eq_answer(q, done)) {
-        if (q->state == EQ_OK)
-            LOG("eq: %s ok, mode %s, %d bands on, preamp %s, after %lld ms:\n%s", q->seq, q->mode,
-                peq_bands_on(q->text), peq_auto_preamp(q->text) ? "Auto" : "set",
-                mono_ms() - q->sent, q->text);
+        if (q->state == EQ_OK) /* the whole PEQ for an Apply's answer alone */
+            LOG("eq: %s %s ok, mode %s, %d bands on, preamp %s, after %lld ms%s%s", q->seq, q->get ? "get" : "set",
+                q->mode, peq_bands_on(q->text), peq_auto_preamp(q->text) ? "Auto" : "set", mono_ms() - q->sent,
+                q->get ? "" : ":\n", q->get ? "" : q->text);
         else
             LOG("eq: %s error: %s", q->seq, q->why);
     } else if (mono_ms() - q->sent > EQ_WAIT_MS) {

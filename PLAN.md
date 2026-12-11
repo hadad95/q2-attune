@@ -134,7 +134,7 @@ Later, as an option: calibrate each ear separately, using Pod's `Channel: L` and
 - A full card (under 256 KB free): Calibrate won't start a test, a new calibration is written whole before the one before is moved aside (so a failed write keeps the one in use), and every failed write says the card is full.
 - The full-screen runs take their colours from the theme's pop-ups (`Q2_POPUP`: background, the title's ink as text, the pick as accent), in dark and light alike, and keep them readable whatever they are: greys are mixed from the background toward the text until they reach WCAG contrast (hints 7:1, the dimmest text 4.5:1, on the background, a selected row and a box), the accent is deepened until it shows (3:1), and the text on it is the theme's, black or white, whichever reads (4.5:1). `make check` runs every theme in both modes, built as Pod's `popup_env` and Light Mode flip make them.
 - The combined preset stays within 20 bands.
-- A log goes to `/mnt/mmc/.attune/attune.log`, covering start, caps, EQ requests and answers, and errors, capped in size. The Q2 has no shell on release firmware, so this log is the only way to debug on the device.
+- A log goes to `/mnt/mmc/.attune/attune.log`, covering start, caps, EQ requests and answers (Pod's whole PEQ only for an Apply's answer; a page's read is one line), and errors, capped in size. The Q2 has no shell on release firmware, so this log is the only way to debug on the device.
 
 ## Stack and testing
 

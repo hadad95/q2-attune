@@ -99,8 +99,14 @@ static void check_menu(void) {
              "Filter 2: OFF PK Fc 200 Hz Gain 0 dB Q 1\nFilter 3: ON HSC Fc 8000 Hz Gain -3 dB Q 0.7\n",
              seq);
     put("q2-attune.eq.done", done);
+    char logp[PATH_N + 16], want[64], *lg;
+    snprintf(logp, sizeof logp, "%s/attune.log", dir), unlink(logp);
     ask("Q2SPOT/1\n5\tmenu\n");
     CHECK(strstr(reply, "Pod's EQ\tAdvanced (PEQ) on, 2 bands\t") && !strstr(reply, "refresh"));
+    /* a page's "get": its answer one line in the log, without the PEQ */
+    snprintf(want, sizeof want, "eq: %s get ok, mode peq, 2 bands on", seq);
+    CHECK((lg = file_get(logp, 0)) && strstr(lg, want) && !strstr(lg, "Fc 8000"));
+    free(lg);
     CHECK(strstr(reply, "screen\tcalibrate\tCalibrate\tNot yet") && strstr(reply, "action\tsave\tSave to EQ folder\t"));
     reset_eq();
 }
@@ -417,8 +423,13 @@ static void check_page_tuning(void) {
         }
         _exit(0);
     }
+    char logp[PATH_N + 16], *lg;
+    snprintf(logp, sizeof logp, "%s/attune.log", app_dir), unlink(logp);
     ask("Q2SPOT/1\n3\tapply\n");
     CHECK(strstr(reply, "Q2SPOT/1\n3\tok\tApplied Default to Pod's EQ\t\n") == reply);
+    /* an Apply's answer: the whole PEQ in the log */
+    CHECK((lg = file_get(logp, 0)) && strstr(lg, " set ok, mode peq, 2 bands on") && strstr(lg, "LSC Fc 60 Hz"));
+    free(lg);
     CHECK(serve_eq.state == EQ_OK && peq_bands_on(serve_eq.text) == 2 &&
           strstr(serve_eq.text, "LSC Fc 60 Hz Gain 2 dB"));
     kill(pid, SIGTERM), waitpid(pid, 0, 0);

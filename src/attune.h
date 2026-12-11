@@ -51,6 +51,7 @@ typedef struct {
     char why[128];      /* EQ_ERROR's reason, as Q2 Pod gave it */
     char mode[8];       /* EQ_OK: "peq", "3eq" or "off" */
     char *text;         /* EQ_OK: the PEQ as preset text, malloc'd */
+    int get;            /* the request out is "get": its answer logged in one line, no PEQ */
 } eq_t;
 
 /* Sends body ("get", "on", "off" or a preset). 0 when one is still waiting or the file can't be
