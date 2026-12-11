@@ -269,7 +269,7 @@ static void check_sliders(void) {
 
     /* steps of 0.5 dB, inside each slider's range; Sibilance cuts only */
     CHECK(slider_clamp(1, 1.26) == 1.5 && slider_clamp(1, -1.24) == -1 && slider_clamp(0, 9) == 3);
-    CHECK(slider_clamp(6, 2) == 0 && slider_clamp(6, -7) == -6 && !signbit(slider_clamp(2, -0.1)));
+    CHECK(slider_clamp(6, 2) == 0 && slider_clamp(6, -10) == -9 && slider_clamp(6, -7) == -7 && slider_clamp(2, 7) == 6 && !signbit(slider_clamp(2, -0.1)));
 }
 
 /* A sine through the preview's chain: its level after the transient is the preset's response

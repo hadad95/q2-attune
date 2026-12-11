@@ -62,17 +62,17 @@ The page shows Pod's current EQ, read with `get`.
 
 Named Voice at first, then briefly Tone; renamed Tuning throughout (`src/tuning.c`, the screen row's uri `tuning`, the slider file `tuning.txt`).
 
-These eight sliders are starting values. They will be tuned by ear on the Q2, so treat every number as provisional and keep them in one table in the code.
+These eight sliders are starting values. They will be tuned by ear on the Q2, so treat every number as provisional and keep them in one table in the code. Widened so far: Body from ±4 to ±6 dB (fuller mid-bass), Sibilance from −6 to −9 dB (an IEM's sibilance peak is often 6 to 10 dB); boosts cost volume, as the Auto preamp lowers the whole preset by the largest one, so the rest stay narrow.
 
 | Slider | Filter | Range |
 |---|---|---|
 | Tilt (Dark ↔ Bright) | LSC 1 kHz and HSC 1 kHz pair, opposite gains, Q 0.5 | ±3 dB at the ends |
 | Rumble | LSC 60 Hz, Q 0.7 | ±6 dB |
-| Body | PK 120 Hz, Q 1.0 | ±4 dB |
+| Body | PK 120 Hz, Q 1.0 | ±6 dB |
 | Clarity ↔ Warmth | PK 300 Hz, Q 1.0 | ±4 dB (cut is clearer, boost warmer) |
 | Presence | PK 2 kHz, Q 1.0 | ±4 dB |
 | Edge | PK 4 kHz, Q 1.4 | ±4 dB |
-| Sibilance | PK 7 kHz, Q 3.0 | 0 to −6 dB (cut only) |
+| Sibilance | PK 7 kHz, Q 3.0 | 0 to −9 dB (cut only) |
 | Air | HSC 10 kHz, Q 0.7 | ±4 dB |
 
 - The wheel moves between sliders. Centre takes one, the wheel then steps it 0.5 dB, and Centre or Return releases it.

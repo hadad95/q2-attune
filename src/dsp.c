@@ -11,11 +11,11 @@
 const slider_t SLIDER[SLIDERS] = {
     { "tilt", "Tilt (Dark \xe2\x86\x94 Bright)", -3, 3, F_HSC, 1000, 0.5 },
     { "rumble", "Rumble", -6, 6, F_LSC, 60, 0.7 },
-    { "body", "Body", -4, 4, F_PK, 120, 1.0 },
+    { "body", "Body", -6, 6, F_PK, 120, 1.0 },
     { "warmth", "Clarity \xe2\x86\x94 Warmth", -4, 4, F_PK, 300, 1.0 }, /* + warmer: a boost */
     { "presence", "Presence", -4, 4, F_PK, 2000, 1.0 },
     { "edge", "Edge", -4, 4, F_PK, 4000, 1.4 },
-    { "sibilance", "Sibilance", -6, 0, F_PK, 7000, 3.0 },
+    { "sibilance", "Sibilance", -9, 0, F_PK, 7000, 3.0 },
     { "air", "Air", -4, 4, F_HSC, 10000, 0.7 },
 };
 

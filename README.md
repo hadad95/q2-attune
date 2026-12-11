@@ -74,11 +74,11 @@ Choose a song in the **Preview song** row on Attune's page first. Tuning pauses 
 | Calibration | Your calibration's strength | 0–100%, shown when you have one |
 | Dark ↔ Bright | Low and high shelves at 1 kHz, opposite gains | ±3 dB |
 | Rumble | Low shelf, 60 Hz | ±6 dB |
-| Body | Peak, 120 Hz | ±4 dB |
+| Body | Peak, 120 Hz | ±6 dB |
 | Clarity ↔ Warmth | Peak, 300 Hz | ±4 dB |
 | Presence | Peak, 2 kHz | ±4 dB |
 | Edge | Peak, 4 kHz | ±4 dB |
-| Sibilance | Peak, 7 kHz | 0 to −6 dB |
+| Sibilance | Peak, 7 kHz | 0 to −9 dB |
 | Air | High shelf, 10 kHz | ±4 dB |
 
 ## Files on the card
