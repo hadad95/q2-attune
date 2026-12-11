@@ -46,14 +46,23 @@ const char *text_fit(const char *s, int px, int w, char *out, int n);
 /* ---- ui.c: what Tuning and Calibrate draw alike ------------------------------------------- */
 
 #include "dsp.h"
-#define BG 0x000000
-#define TEXT 0xffffff
-#define DIM 0x8c8c8c
-#define HINT 0xb4b4b4 /* the footer: brighter than DIM, small as it is */
-#define GRID 0x262626
-#define AXIS 0x4a4a4a
-#define SEL 0x2a2a2a
-#define ACCENT 0x2f80ed
+/* The colours, from the theme's pop-ups (Q2_POPUP) when Q2 Pod gives them, else these: black,
+ * white text, light greys (small grey text must stay readable on the Q2's screen), a blue accent. theme_init sets them; the rest are mixes of the background and text. */
+typedef struct { pix bg, text, dim, hint, grid, axis, sel, box, accent, on_accent; } theme_t;
+extern theme_t theme;
+void theme_init(void); /* from Q2_POPUP; logs what it took */
+void theme_set(pix bg, pix text, pix pick, pix pick_text); /* the rest mixed from these, readable */
+double theme_contrast(pix a, pix b); /* WCAG's contrast ratio, 1 to 21 */
+#define BG (theme.bg)
+#define TEXT (theme.text)
+#define DIM (theme.dim)
+#define HINT (theme.hint) /* the footer: brighter than DIM, small as it is */
+#define GRID (theme.grid)
+#define AXIS (theme.axis)
+#define SEL (theme.sel)
+#define BOX (theme.box) /* a box over the screen, such as the volume's */
+#define ACCENT (theme.accent)
+#define ON_ACCENT (theme.on_accent) /* text and marks over ACCENT */
 
 #define ROW_Y 124 /* the list: VISIBLE rows of ROW_H from here, then the hint line, which the
                    * glass's corners leave room for only in the middle */
@@ -67,6 +76,8 @@ void centred(int y, const char *s, int px, pix rgb, int w);
 /* The title, and under it sub (TEXT when bright, else DIM). */
 void header(const char *title, const char *sub, int bright);
 void footer(const char *hint);
+/* A message in a box over the middle, framed in the accent, wrapped to three lines (\n breaks one). */
+void popup(const char *msg);
 /* The volume, 0-100, in a box over the middle, while it changes. */
 void volume_box(int level);
 /* p's response from 20 Hz to 20 kHz, +-12 dB, in the accent colour or grey; dots (n of them,

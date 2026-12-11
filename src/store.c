@@ -1,8 +1,10 @@
-/* Attune's state on the card: Tuning's slider values in app_dir/tuning.txt ("key=value" a line, dB),
- * the calibration in app_dir/calib.txt (its answers and strength; the filters are fitted again
- * from the answers when it is read) with the one before it in calib.txt.1, and the preset of
- * both exported to the card's EQ folder, where Q2 Pod's EQ page imports from.
- * ponytail: one profile, named "Default", until phase 4's profiles (PLAN.md). */
+/* Attune's state on the card. Profiles, one per IEM, each a folder app_dir/profiles/<name>/ (its
+ * name is the profile's, so the card reads plainly in a reader) holding Tuning's slider values in
+ * tuning.txt ("key=value" a line, dB), the calibration in
+ * calib.txt (its matches and strength; the filters are fitted again when it is read) and the one
+ * before it in calib.txt.1; app_dir/profile.txt names the one in use. The preset of the one in
+ * use is exported to the card's EQ folder as "Attune - <name>.txt", where Q2 Pod's EQ page
+ * imports from. The preview song, app_dir/preview.txt, is shared. */
 #include "attune.h"
 #include "calib.h"
 #include "dsp.h"
@@ -11,16 +13,227 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <dirent.h>
+#include <errno.h>
 #include <math.h>
 #include <time.h>
 #include <unistd.h>
 
 #define TUNING_FILE "tuning.txt"
-#define PROFILE "Default"
+#define CALIB_FILE "calib.txt"
+#define ACTIVE_FILE "profile.txt"
+
+/* ---- Profiles ------------------------------------------------------------------------------ */
+
+static void prof_path(const char *name, const char *file, char *out, size_t n) {
+    snprintf(out, n, "%s/profiles/%s%s%s", app_dir, name, file ? "/" : "", file ? file : "");
+}
+
+static int by_name(const void *a, const void *b) { return strcasecmp(((const prof_t *)a)->name, ((const prof_t *)b)->name); }
+
+int profile_list(prof_t *out, int max) {
+    char dir[PATH_N], path[PATH_N];
+    int n = 0;
+    snprintf(dir, sizeof dir, "%s/profiles", app_dir);
+    DIR *d = opendir(dir);
+    for (struct dirent *de; d && n < max && (de = readdir(d));) {
+        struct stat st;
+        if (de->d_name[0] == '.' || strlen(de->d_name) > PROFILE_NAME) continue; /* hidden, ours mid-rename */
+        prof_path(de->d_name, 0, path, sizeof path);
+        if (stat(path, &st) || !S_ISDIR(st.st_mode)) continue;
+        memcpy(out[n].name, de->d_name, strlen(de->d_name) + 1), ++n; /* within PROFILE_NAME: checked */
+    }
+    if (d) closedir(d);
+    qsort(out, (size_t)n, sizeof *out, by_name);
+    return n;
+}
+
+/* name is a profile's: a clean name (nothing like "..", no "/": it comes from the page too) whose
+ * folder is there */
+static int exists(const char *name) {
+    char path[PATH_N], clean[PROFILE_NAME + 8];
+    struct stat st;
+    if (!profile_clean_name(name, clean, sizeof clean) || strcmp(clean, name)) return 0;
+    prof_path(name, 0, path, sizeof path);
+    return !stat(path, &st) && S_ISDIR(st.st_mode);
+}
+
+static int set_active(const char *name) {
+    char path[PATH_N], text[PROFILE_NAME + 2];
+    snprintf(path, sizeof path, "%s/" ACTIVE_FILE, app_dir);
+    int n = snprintf(text, sizeof text, "%s\n", name);
+    return file_put(path, text, (size_t)n, 1);
+}
+
+static int make_dir(const char *name) {
+    char path[PATH_N];
+    snprintf(path, sizeof path, "%s/profiles", app_dir);
+    mkdir(path, 0755);
+    prof_path(name, 0, path, sizeof path);
+    return !mkdir(path, 0755) || errno == EEXIST;
+}
+
+/* The profile in use: profile.txt's, else the first by name; with none at all, "Default" is made,
+ * taking any slider and calibration files a version before profiles left in app_dir. */
+int profile_active(prof_t *p) {
+    static prof_t l[PROFILES_MAX];
+    char path[PATH_N];
+    int n = profile_list(l, PROFILES_MAX);
+    if (!n) {
+        static const char *const OLD[] = { TUNING_FILE, CALIB_FILE, CALIB_FILE ".1" };
+        snprintf(p->name, sizeof p->name, "Default");
+        if (!make_dir("Default")) {
+            LOG("store: can't make the Default profile");
+            return 0;
+        }
+        for (size_t i = 0; i < sizeof OLD / sizeof *OLD; ++i) {
+            char old[PATH_N], to[PATH_N];
+            snprintf(old, sizeof old, "%s/%s", app_dir, OLD[i]);
+            prof_path("Default", OLD[i], to, sizeof to);
+            if (!rename(old, to)) LOG("store: %s moved to the Default profile", OLD[i]);
+        }
+        set_active("Default");
+        LOG("store: profile Default made");
+        return 1;
+    }
+    snprintf(path, sizeof path, "%s/" ACTIVE_FILE, app_dir);
+    char *s = file_get(path, 0);
+    if (s) s[strcspn(s, "\n")] = 0;
+    *p = l[0];
+    for (int i = 0; s && i < n; ++i)
+        if (!strcmp(l[i].name, s)) *p = l[i];
+    free(s);
+    return 1;
+}
+
+/* the active profile's folder, for a file in it */
+static void file_path(const char *file, char *out, size_t n) {
+    prof_t p;
+    if (profile_active(&p)) prof_path(p.name, file, out, n);
+    else snprintf(out, n, "%s/%s", app_dir, file); /* the card can't take a folder: app_dir's */
+}
+
+int profile_use(const char *name) {
+    if (!exists(name)) return 0;
+    int ok = set_active(name);
+    LOG("store: profile %s %s", name, ok ? "in use" : "not set: can't write");
+    return ok;
+}
+
+int profile_clean_name(const char *in, char *out, size_t n) {
+    size_t k = 0, max = n - 1 < PROFILE_NAME ? n - 1 : PROFILE_NAME;
+    for (const unsigned char *c = (const unsigned char *)in; *c;) {
+        /* one character whole: its lead byte says how long; a stray byte counts as one */
+        size_t len = *c >= 0xf0 ? 4 : *c >= 0xe0 ? 3 : *c >= 0xc0 ? 2 : 1;
+        for (size_t i = 1; i < len; ++i)
+            if ((c[i] & 0xc0) != 0x80) len = 1;
+        unsigned char ch = len > 1 ? 0 : *c < 32 || *c == 127 ? ' ' : strchr("/\\:*?\"<>|%", *c) ? '-' : *c;
+        /* none leading or doubled; no leading dot, which would hide the folder (% goes too: the page's
+         * toasts carry a name unescaped) */
+        if ((ch == ' ' && (!k || out[k - 1] == ' ')) || (ch == '.' && !k)) { c += len; continue; }
+        if (k + len > max) break;
+        if (len > 1) memcpy(out + k, c, len);
+        else out[k] = (char)(ch >= 0x80 ? '-' : ch); /* a stray byte of no character */
+        k += len, c += len;
+    }
+    while (k && (out[k - 1] == ' ' || out[k - 1] == '.')) --k; /* nor a trailing one; FAT drops dots */
+    out[k] = 0;
+    return k > 0;
+}
+
+/* name, made unique among the profiles (but not against skip's own): "Name 2", "Name 3"... The
+ * card's FAT doesn't tell case apart, so neither does this. */
+static void unique(char *name, size_t n, const char *skip) {
+    prof_t l[PROFILES_MAX];
+    int count = profile_list(l, PROFILES_MAX);
+    char base[PROFILE_NAME + 1], try[PROFILE_NAME + 8];
+    snprintf(base, sizeof base, "%s", name);
+    snprintf(try, sizeof try, "%s", base);
+    for (int k = 2;; ++k) {
+        int clash = 0;
+        for (int i = 0; i < count; ++i)
+            if ((!skip || strcasecmp(l[i].name, skip)) && !strcasecmp(l[i].name, try)) clash = 1;
+        if (!clash) break;
+        /* room for " k" within PROFILE_NAME, the base cut on a character */
+        size_t room = PROFILE_NAME - (size_t)snprintf(0, 0, " %d", k), bl = strlen(base);
+        if (bl > room)
+            for (bl = room; bl && ((unsigned char)base[bl] & 0xc0) == 0x80;) --bl;
+        snprintf(try, sizeof try, "%.*s %d", (int)bl, base, k);
+    }
+    snprintf(name, n, "%s", try);
+}
+
+int profile_new(const char *name_in, char *made, size_t n) {
+    prof_t l[PROFILES_MAX];
+    char name[PROFILE_NAME + 8];
+    int count = profile_list(l, PROFILES_MAX);
+    if (count >= PROFILES_MAX) return -1;
+    if (name_in) {
+        if (!profile_clean_name(name_in, name, sizeof name)) return -2;
+    } else
+        snprintf(name, sizeof name, "Profile %d", count + 1);
+    unique(name, sizeof name, 0);
+    if (!make_dir(name) || !set_active(name)) {
+        LOG("store: can't make profile %s", name);
+        return 0;
+    }
+    LOG("store: profile %s made, in use", name);
+    if (made) snprintf(made, n, "%s", name);
+    return 1;
+}
+
+int profile_rename(const char *old, const char *name_in, char *made, size_t n) {
+    char name[PROFILE_NAME + 8], from[PATH_N], to[PATH_N], mid[PATH_N];
+    prof_t cur;
+    if (!exists(old)) return 0;
+    if (!profile_clean_name(name_in, name, sizeof name)) return -2;
+    unique(name, sizeof name, old);
+    profile_active(&cur);
+    int ok = 1;
+    if (strcmp(old, name)) {
+        prof_path(old, 0, from, sizeof from), prof_path(name, 0, to, sizeof to);
+        /* a change of case alone goes by another name first: FAT takes the two for one */
+        snprintf(mid, sizeof mid, "%s/profiles/.renaming", app_dir);
+        ok = !strcasecmp(old, name) ? !rename(from, mid) && (!rename(mid, to) || (rename(mid, from), 0))
+                                    : !rename(from, to);
+        if (ok && !strcmp(cur.name, old)) set_active(name);
+    }
+    LOG("store: profile %s %s %s", old, ok ? "renamed" : "not renamed: can't", name);
+    if (ok && made) snprintf(made, n, "%s", name);
+    return ok;
+}
+
+int profile_delete(const char *name) {
+    static const char *const FILES[] = { TUNING_FILE, CALIB_FILE, CALIB_FILE ".1" };
+    prof_t l[PROFILES_MAX], cur;
+    char path[PATH_N], keep[PROFILE_NAME + 8];
+    int n = profile_list(l, PROFILES_MAX);
+    if (n < 2 || !exists(name)) return 0; /* the last one stays */
+    snprintf(keep, sizeof keep, "%s", name); /* name may be one of l's, or cur's */
+    profile_active(&cur);
+    for (size_t i = 0; i < sizeof FILES / sizeof *FILES; ++i) {
+        char tmp[PATH_N + 8];
+        prof_path(keep, FILES[i], path, sizeof path);
+        unlink(path);
+        snprintf(tmp, sizeof tmp, "%s.new", path), unlink(tmp);
+        snprintf(tmp, sizeof tmp, "%s.next", path), unlink(tmp);
+    }
+    prof_path(keep, 0, path, sizeof path);
+    if (rmdir(path)) { /* something of the user's in it: left, and the profile with it */
+        LOG("store: profile %s not deleted: its folder holds other files", keep);
+        return 0;
+    }
+    if (!strcmp(cur.name, keep))
+        for (int i = 0; i < n; ++i)
+            if (strcmp(l[i].name, keep)) { set_active(l[i].name); break; }
+    LOG("store: profile %s deleted", keep);
+    return 1;
+}
 
 void tuning_load(double v[SLIDERS]) {
     char path[PATH_N];
-    snprintf(path, sizeof path, "%s/" TUNING_FILE, app_dir);
+    file_path(TUNING_FILE, path, sizeof path);
     char *s = file_get(path, 0);
     memset(v, 0, sizeof(double) * SLIDERS);
     for (char *line = s, *next; line && *line; line = next) {
@@ -40,7 +253,7 @@ int tuning_save(const double v[SLIDERS]) {
     size_t n = 0;
     for (int i = 0; i < SLIDERS; ++i)
         n += (size_t)snprintf(text + n, sizeof text - n, "%s=%g\n", SLIDER[i].key, v[i]);
-    snprintf(path, sizeof path, "%s/" TUNING_FILE, app_dir);
+    file_path(TUNING_FILE, path, sizeof path);
     int ok = file_put(path, text, n, 1);
     if (!ok) LOG("store: can't write %s", path);
     return ok;
@@ -50,6 +263,19 @@ int tuning_flat(const double v[SLIDERS]) {
     for (int i = 0; i < SLIDERS; ++i)
         if (v[i]) return 0;
     return 1;
+}
+
+/* ---- The card's room ------------------------------------------------------------------------ */
+
+#define ROOM_MIN (256 * 1024) /* less free than this: the card is taken as full */
+
+int card_full(void) {
+    struct statvfs v;
+    return !statvfs(app_dir, &v) && (unsigned long long)v.f_bavail * v.f_frsize < ROOM_MIN;
+}
+
+const char *write_error(void) {
+    return card_full() ? "The card is full: free some space" : "Couldn't write to the card";
 }
 
 /* ---- The preview song: app_dir/preview.txt, its path on the card ------------------------- */
@@ -103,11 +329,7 @@ void card_root(char *out, size_t n) {
 
 /* ---- The calibration ----------------------------------------------------------------------- */
 
-#define CALIB_FILE "calib.txt"
-
-static int calib_read(calib_t *c, const char *name) {
-    char path[PATH_N];
-    snprintf(path, sizeof path, "%s/%s", app_dir, name);
+static int calib_read_at(calib_t *c, const char *path) {
     char *s = file_get(path, 0);
     int bands = 0;
     memset(c, 0, sizeof *c);
@@ -136,22 +358,38 @@ static int calib_read(calib_t *c, const char *name) {
     return 1;
 }
 
+static int calib_read(calib_t *c, const char *name) {
+    char path[PATH_N];
+    file_path(name, path, sizeof path);
+    return calib_read_at(c, path);
+}
+
+int calib_load_of(const char *name, calib_t *c) {
+    char path[PATH_N];
+    prof_path(name, CALIB_FILE, path, sizeof path);
+    return calib_read_at(c, path);
+}
+
 int calib_load(calib_t *c) { return calib_read(c, CALIB_FILE); }
 int calib_load_prev(calib_t *c) { return calib_read(c, CALIB_FILE ".1"); }
 
 int calib_save(calib_t *c, int fresh) {
-    char path[PATH_N], old[PATH_N + 4], text[1024];
-    snprintf(path, sizeof path, "%s/" CALIB_FILE, app_dir);
+    char path[PATH_N], old[PATH_N + 4], next[PATH_N + 8], text[1024];
+    file_path(CALIB_FILE, path, sizeof path);
     snprintf(old, sizeof old, "%s.1", path);
+    snprintf(next, sizeof next, "%s.next", path);
     if (fresh) {
         time_t now = time(0);
         strftime(c->date, sizeof c->date, "%Y-%m-%d %H:%M", localtime(&now));
-        rename(path, old); /* the one before, for comparing and for Discard */
     }
     size_t n = (size_t)snprintf(text, sizeof text, "date=%s\nstrength=%d\n", c->date, c->strength);
     for (int i = 0; i < CAL_BANDS; ++i)
         n += (size_t)snprintf(text + n, sizeof text - n, "match%.0f=%g\n", round(CAL_FC[i]), c->match[i]);
-    int ok = file_put(path, text, n, 1);
+    /* a fresh one written whole first, and only then the one before moved to .1 (for comparing
+     * and Discard): a full card leaves the calibration in use as it was */
+    int ok = fresh ? file_put(next, text, n, 1) && (rename(path, old), !rename(next, path))
+                   : file_put(path, text, n, 1);
+    if (!ok) unlink(next);
     if (!ok) LOG("store: can't write %s", path);
     c->have = ok || c->have;
     return ok;
@@ -159,7 +397,7 @@ int calib_save(calib_t *c, int fresh) {
 
 int calib_reset(void) {
     char path[PATH_N], old[PATH_N + 4];
-    snprintf(path, sizeof path, "%s/" CALIB_FILE, app_dir);
+    file_path(CALIB_FILE, path, sizeof path);
     snprintf(old, sizeof old, "%s.1", path);
     int ok = !rename(path, old); /* kept as the one before, as a session's Discard would find it */
     LOG("store: calibration %s", ok ? "reset, kept as calib.txt.1" : "not reset: none");
@@ -168,7 +406,7 @@ int calib_reset(void) {
 
 int calib_discard(void) {
     char path[PATH_N], old[PATH_N + 4];
-    snprintf(path, sizeof path, "%s/" CALIB_FILE, app_dir);
+    file_path(CALIB_FILE, path, sizeof path);
     snprintf(old, sizeof old, "%s.1", path);
     int ok = !rename(old, path) || !unlink(path);
     LOG("store: calibration discarded, %s", access(path, 0) ? "none kept" : "the one before back");
@@ -188,7 +426,13 @@ int profile_text(const calib_t *c, const double v[SLIDERS], char *out, size_t n)
     return preset_text(&p, out, n) > 0;
 }
 
-const char *export_name(void) { return "Attune - " PROFILE ".txt"; }
+const char *export_name(void) {
+    static char name[PROFILE_NAME + 32];
+    prof_t p;
+    profile_active(&p);
+    snprintf(name, sizeof name, "Attune - %s.txt", p.name);
+    return name;
+}
 
 int profile_export(const calib_t *c, const double v[SLIDERS]) {
     char dir[PATH_N], path[PATH_N + 64], text[4096];

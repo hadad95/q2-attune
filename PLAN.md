@@ -2,7 +2,7 @@
 
 A Q2 Pod card app that tunes the Q2's EQ to your ears and your IEMs in two steps:
 
-1. **Calibrate**: a short listening test, inspired by AudioDore's SoundEQ Dore. You compare the loudness of warble tones across the treble against a reference, and the app turns your answers into a correction EQ for this IEM in your ears.
+1. **Calibrate**: a short listening test, inspired by AudioDore's SoundEQ Dore. You compare the loudness of sine tones across the treble against a reference, and the app turns your answers into a correction EQ for this IEM in your ears.
 2. **Tuning**: perceptual sliders, inspired by HiBy's MSEB. You adjust words (bright/dark, warmth, presence, air) instead of frequencies, and hear the change live: Attune takes the sound and plays a preview song you choose through its own filters, so Pod's EQ is only written once, on Apply.
 
 The result is one PEQ preset, applied through Pod's own EQ and saved to the card.
@@ -48,8 +48,8 @@ Check the device's `/tmp/q2-addon.caps` for `eq` and `screen`, and for the audio
 ## The app's pages
 
 The main page is a list:
-- **Profiles**: one per IEM. Each lists its calibration date and strength, and its Tuning sliders.
-- **Calibrate**: a `screen` row that starts the test for the selected profile.
+- **Profile**: the profile in use, one per IEM; it opens the Profiles list: each profile ("In use", and its calibration date), pressed to use it; **New profile** (named in Q2 Pod's T9 box, a `field` row; "Profile N" without the `field` word); **Rename** and **Delete** (pressed twice) for the one in use. Calibrate, Tuning, Reset, Apply and Save act on the profile in use.
+- **Calibrate**: a `screen` row that starts the test for the profile in use.
 - **Reset calibration** (only with one): Tuning and Apply go on without it; it's kept as `calib.txt.1`, the calibration before.
 - **Preview song**: a list of the card's folders and songs, to pick the song Tuning plays.
 - **Tuning**: a `screen` row that opens the slider editor.
@@ -90,9 +90,9 @@ Before the test:
 - Take the sound (`audio=2`) and keep the level modest. Cap every test signal's peak, and never exceed the user's Maximum volume.
 
 Signals, generated in the app:
-- Warble tones: a sine at each band's centre whose pitch sweeps ±5% five times a second, as audiometry's warble tones do. Clearer to judge than noise (a steady pitch and level; third-octave pink noise was tried first and judged too hard to compare on the Q2), yet spread over a narrow band, so one narrow peak or dip of the IEM can't decide a band alone.
+- Tones: a sine at each band's centre with a gentle warble (±1.5%, five times a second) and a trace of noise in a narrow band about it (Q 10, −30 dB; −14 dB muffled the tone), the same each time. Steady and clear to judge, yet no single narrow dip decides a band. Tried before: third-octave pink noise (too hard to compare), a ±5% warble (wavered through the IEM's peaks and dips), a pure sine. AudioDore's test, read for comparison, uses a similar gentle warble with narrow noise, and much louder tones.
 - 500 ms bursts with 10 ms raised-cosine ramps and 150 ms gaps.
-- The reference plays at −30 dBFS RMS. The test band ranges from −12 to +12 dB around it, and every sample stays within −6 dBFS.
+- The reference plays at −18 dBFS RMS, loud enough to judge at a normal listening volume (−30 dBFS first proved too quiet). The test band ranges from −12 to +12 dB around it, and every sample stays within −0.5 dBFS (the tone's peak is at most 1.85 times its RMS).
 
 Bands:
 - Phase 1 covers the treble: 2, 2.5, 3.15, 4, 5, 6.3, 8, 10, 12.5 and 16 kHz, where fit and insertion depth vary most.
@@ -107,8 +107,8 @@ Comparisons (13), so that no judgement spans more than an octave except a few an
 Each trial:
 - Each comparison plays once by itself, half a second after the test starts or the last answer: what it's against at the reference level, a 150 ms gap, then the test band. Play/Pause replays it. Lights show which is sounding. Nothing plays on the first screen until asked.
 - `<` says the test was quieter, Centre the same, `>` louder. An answer counts only after the pair has been heard.
-- Each comparison has its own staircase: it starts at a random level within ±3 dB, goes down after "louder" and up after "quieter", by 2 dB at first, halving at each turn down to 1 dB. "Same" counts as a turn at that level, then tries the other side. A turn records the middle of its two levels. It's done after 3 turns (or 6 answers), and its result is the mean of the last 2 turns. No level is shown.
-- The comparisons are interleaved at random, never the same one twice running while others remain. About 65 answers in all, about 5 minutes (chosen over ~115 answers: about 0.95 dB typical error per band instead of 0.7 in simulation, so two sessions should still agree within 2 dB).
+- Each comparison has its own staircase: it starts at a random level within ±3 dB, goes down after "louder" and up after "quieter", by 2 dB at first, halving at each turn down to 1 dB. "Same" is the match: it counts as a turn at that level and finishes the comparison, as AudioDore's "Equal" does. A turn records the middle of its two levels. It's done after 3 turns (or 6 answers), and its result is the mean of the last 2 turns. No level is shown.
+- The comparisons are interleaved at random, never the same one twice running while others remain. About 45 answers in all, about 4 minutes (in simulation about 1.0 dB typical error per band; ~115 answers gave 0.7, ~65 with "same" not finishing a comparison 0.95).
 - On the first screen, Play/Pause (or the row) plays the reference alone, and `<` and `>` set the Q2's volume (with a volume box on screen); the volume stays as it is during the test, and is put back to what it was when Calibrate opened before the sound goes back, so the music doesn't return at the tones' level.
 
 Turning answers into EQ:
@@ -127,8 +127,11 @@ Later, as an option: calibrate each ear separately, using Pod's `Channel: L` and
 
 ## Profiles and storage
 
-- One profile per IEM: the name, the calibration's answers and fitted filters, the strength and the slider values.
-- Stored as JSON (or similar) in `/mnt/mmc/.attune/profiles/`, and exported as Equalizer APO text to `/mnt/mmc/EQ/Attune - <name>.txt`.
+- One profile per IEM, up to 20: a folder `/mnt/mmc/.attune/profiles/<name>/`, named as the profile is (so the card reads plainly in a reader), holding `tuning.txt` (the sliders), `calib.txt` (the calibration's matches and strength; the filters are fitted again when read) and `calib.txt.1` (the one before). `profile.txt` names the one in use. With none, "Default" is made, taking any files an earlier version left in `.attune/`. Rename moves the folder (a change of case alone through a temporary name, as FAT takes the two for one); Delete removes Attune's files and the folder, and leaves a folder holding anything else.
+- Names: at most 40 bytes, cut on a character, without FAT's forbidden characters or `%` (`/ \ : * ? " < > | %` become `-`), control characters or a leading dot, and unique, case aside (" 2" added). A name from the page is used only when it is exactly a clean profile name, so no request can reach outside `profiles/`.
+- Exported as Equalizer APO text to `/mnt/mmc/EQ/Attune - <name>.txt`, one file per profile.
+- A full card (under 256 KB free): Calibrate won't start a test, a new calibration is written whole before the one before is moved aside (so a failed write keeps the one in use), and every failed write says the card is full.
+- The full-screen runs take their colours from the theme's pop-ups (`Q2_POPUP`: background, the title's ink as text, the pick as accent), in dark and light alike, and keep them readable whatever they are: greys are mixed from the background toward the text until they reach WCAG contrast (hints 7:1, the dimmest text 4.5:1, on the background, a selected row and a box), the accent is deepened until it shows (3:1), and the text on it is the theme's, black or white, whichever reads (4.5:1). `make check` runs every theme in both modes, built as Pod's `popup_env` and Light Mode flip make them.
 - The combined preset stays within 20 bands.
 - A log goes to `/mnt/mmc/.attune/attune.log`, covering start, caps, EQ requests and answers, and errors, capped in size. The Q2 has no shell on release firmware, so this log is the only way to debug on the device.
 
@@ -149,7 +152,7 @@ Later, as an option: calibrate each ear separately, using Pod's `Channel: L` and
 1. **Skeleton.** `q2app`, `run`, the main page over Q2SPOT/1 with placeholder rows, the log, and EQ `get` shown on the page. Done when it shows in Library → Apps on the Q2 and the page shows Pod's current EQ.
 2. **Tuning.** The full-screen slider editor, the preview (taking the sound, decoding the card song, Attune's own filters), the curve preview, Apply and Save to EQ folder. Done when sliders change the sound live on the preview song, Pod's music waits paused afterwards, and the saved `.txt` imports in Pod's EQ page.
 3. **Calibrate.** Signal generation, taking and giving back the sound, the matching UI, the fit and strength. Done when a full session produces a sensible, repeatable correction (two sessions on the same IEM agreeing within about 2 dB per band), and Pod's music waits paused afterwards, as after Tuning.
-4. **Profiles and polish.** Per-IEM profiles, theme colours from `Q2_POPUP`, an icon, the About page, handling for missing caps and full cards.
+4. **Profiles and polish.** Per-IEM profiles, theme colours from `Q2_POPUP`, the About page, handling for missing caps and full cards. No icon: Library → Apps rows show none.
 5. **Release.** A GitHub release zip that packs `.attune/q2-attune` and its files, with a version tag on every release (never `latest`), plus a README with credits. Listing it in Pod's `sources.list` and `docs/apps.md` is a pull request the user opens themselves.
 
 ## Open questions

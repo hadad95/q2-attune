@@ -58,7 +58,7 @@ static struct {
 
 static void toast(const char *msg) {
     snprintf(cs.toast, sizeof cs.toast, "%s", msg);
-    cs.toast_until = mono_ms() + TOAST_MS, cs.dirty = 1;
+    cs.toast_until = mono_ms() + TOAST_MS + 50 * (strlen(msg) > 40 ? (long long)strlen(msg) - 40 : 0), cs.dirty = 1;
 }
 
 /* ---- The sound ----------------------------------------------------------------------------- */
@@ -89,7 +89,7 @@ static void sound_end(void) {
 
 static int sound_begin(void) {
     if (!has_cap("audio2")) return snprintf(cs.note, sizeof cs.note, "Needs Q2 Pod 2.0.0 or later"), 0;
-    tones.ref = warble(CAL_REF_HZ);
+    tones.ref = tone_burst(CAL_REF_HZ);
     if (!tones.ref) return snprintf(cs.note, sizeof cs.note, "Out of memory"), 0;
     player_pause(); /* so the music waits, paused, when the sound goes back */
     if (!sound_take()) return snprintf(cs.note, sizeof cs.note, "Q2 Pod kept the sound"), 0;
@@ -106,7 +106,7 @@ static int sound_begin(void) {
 /* the test bands' bursts, made once */
 static int bands_make(void) {
     for (int i = 0; i < CAL_BANDS; ++i)
-        if (!tones.test[i] && !(tones.test[i] = warble(CAL_FC[i]))) return 0;
+        if (!tones.test[i] && !(tones.test[i] = tone_burst(CAL_FC[i]))) return 0;
     return 1;
 }
 
@@ -180,7 +180,7 @@ static void finish(void) {
     LOG("calibrate: %d answers; correction%s; %d filters, largest miss %.2f dB", cs.s.answers, line, cs.res.nf,
         cs.res.err);
     if (cs.have_prev) LOG("calibrate: within %.1f dB of the one before", calib_diff(&cs.res, &cs.prev));
-    if (!calib_save(&cs.res, 1)) toast("Couldn't write to the card");
+    if (!calib_save(&cs.res, 1)) toast(card_full() ? "Not saved: the card is full" : "Not saved: couldn't write to the card");
     cs.st = ST_RESULT, cs.sel = R_STRENGTH, cs.taken = 0, cs.dirty = 1;
 }
 
@@ -193,21 +193,25 @@ static void para(int y, const char *const *lines, int n, int px, pix rgb) {
 static void light(int x, int y, const char *label, int on) {
     int w = 140;
     fill(x, y, w, 40, on ? ACCENT : SEL);
-    text_at(x + (w - text_w(label, 18)) / 2, y + 10, label, 18, on ? TEXT : HINT);
+    text_at(x + (w - text_w(label, 18)) / 2, y + 10, label, 18, on ? ON_ACCENT : HINT);
 }
 
 static void draw_intro(void) {
     static const char *const L[] = {
         "A listening test for the IEMs you're wearing.",
         "You hear a reference and a test sound: say if",
-        "the test was louder, quieter or the same. 5 min.",
+        "the test was louder, quieter or the same. 4 min.",
     };
     static const char *const M[] = {
         "Sit somewhere quiet, IEMs seated as usual.",
         "Play the reference and set a comfortable",
         "volume with < and >. Not a hearing test.",
     };
-    header("Calibrate", cs.toast[0] ? cs.toast : cs.sounding ? "" : cs.note, cs.toast[0] != 0);
+    char forwho[PROFILE_NAME + 16];
+    prof_t prof;
+    profile_active(&prof);
+    snprintf(forwho, sizeof forwho, "For %s", prof.name);
+    header("Calibrate", cs.sounding ? forwho : cs.note, 0);
     para(48, L, 3, 16, TEXT);
     para(118, M, 3, 16, HINT);
     if (cs.sounding) {
@@ -218,16 +222,16 @@ static void draw_intro(void) {
 }
 
 static void option(int x, int w, const char *key, const char *label) {
-    pix c = cs.heard ? TEXT : AXIS;
-    text_at(x + (w - text_w(label, 17)) / 2, 208, label, 17, c);
-    text_at(x + (w - text_w(key, 13)) / 2, 230, key, 13, cs.heard ? HINT : AXIS);
+    pix c = cs.heard ? TEXT : DIM; /* not yet: grey, still readable */
+    text_at(x + (w - text_w(label, 17)) / 2, 206, label, 17, c);
+    text_at(x + (w - text_w(key, 15)) / 2, 228, key, 15, cs.heard ? HINT : DIM);
 }
 
 static void draw_test(void) {
     char sub[64], vs[64];
     const cmp_t *c = &CAL_CMP[cs.s.cur];
     snprintf(sub, sizeof sub, "%d%% done", (int)(session_progress(&cs.s) * 100));
-    header("Calibrate", cs.toast[0] ? cs.toast : sub, cs.toast[0] != 0);
+    header("Calibrate", sub, 0);
     centred(48, CAL_NAME[c->test], 30, TEXT, 300);
     snprintf(vs, sizeof vs, "against %s", c->against < 0 ? "1 kHz" : CAL_NAME[c->against]);
     centred(84, vs, 15, HINT, 300);
@@ -254,10 +258,9 @@ static void draw_result(void) {
     char sub[96], val[16];
     preset_t p = { 0 };
     double f[CAL_BANDS], db[CAL_BANDS];
-    if (cs.toast[0]) snprintf(sub, sizeof sub, "%s", cs.toast);
-    else if (cs.have_prev) snprintf(sub, sizeof sub, "Within %.1f dB of the calibration before", calib_diff(&cs.res, &cs.prev));
+    if (cs.have_prev) snprintf(sub, sizeof sub, "Within %.1f dB of the calibration before", calib_diff(&cs.res, &cs.prev));
     else snprintf(sub, sizeof sub, "Your first calibration");
-    header("Calibrated", sub, cs.toast[0] != 0);
+    header("Calibrated", sub, 0);
     calib_bands(&cs.res, cs.res.strength, &p, 0);
     for (int i = 0; i < CAL_BANDS; ++i) f[i] = CAL_FC[i], db[i] = cs.res.corr[i] * cs.res.strength / 100;
     curve(&p, 0, f, db, CAL_BANDS);
@@ -281,6 +284,7 @@ static void draw(void) {
     default: header("Calibrate", cs.note, 1); footer("Return: leave");
     }
     if (cs.volume >= 0 && mono_ms() < cs.volume_until) volume_box(cs.volume);
+    if (cs.toast[0]) popup(cs.toast);
     screen_show();
     cs.dirty = 0;
 }
@@ -321,6 +325,11 @@ static void centre(void) {
         if (!cs.sounding) break;
         if (cs.sel == I_REF) {
             play(T_REF);
+            break;
+        }
+        if (card_full()) { /* five minutes of answers that couldn't be saved: not started */
+            toast("The card is full: free some space first");
+            LOG("calibrate: not started: the card is full");
             break;
         }
         fill(0, 0, VIEW_W, VIEW_H, BG), header("Calibrate", "Preparing\xe2\x80\xa6", 0), screen_show();
@@ -413,6 +422,7 @@ int calibrate_main(int argc, char **argv) {
     cs.volume = cs.volume0 = -1, tones.band = -1;
     if (!screen_open()) return 1;
     if (!font_open()) LOG("calibrate: no font: the screen has no text");
+    theme_init();
     cs.st = ST_INTRO; /* without the sound yet: no rows */
     snprintf(cs.note, sizeof cs.note, "Starting\xe2\x80\xa6");
     draw();

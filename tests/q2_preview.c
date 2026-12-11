@@ -25,7 +25,7 @@ static double rms_db(const short *pcm, int from, int to) {
 
 static int tones(const char *out) {
     static tones_t t;
-    t.ref = warble(CAL_REF_HZ), t.test[3] = warble(CAL_FC[3]);
+    t.ref = tone_burst(CAL_REF_HZ), t.test[3] = tone_burst(CAL_FC[3]);
     if (!tones_start(&t)) return printf("FAIL tones: didn't start: %s\n", preview_error()), 1;
     usleep(50000); /* silence first: nothing asked (the file output runs faster than real time) */
     t.band = 3, t.level = 3, t.kind = T_PAIR, ++t.req;

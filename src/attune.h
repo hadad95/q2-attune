@@ -68,6 +68,24 @@ int peq_auto_preamp(const char *text);
 
 /* ---- store.c: Tuning's sliders and the calibration on the card, and the export ------------- */
 
+/* Profiles, one per IEM: the sliders, calibration and export below are the active one's. */
+#define PROFILES_MAX 20
+#define PROFILE_NAME 40 /* bytes at most */
+typedef struct { char name[PROFILE_NAME + 8]; } prof_t; /* its name, its folder's too */
+int profile_list(prof_t *out, int max);       /* by name, case aside; how many */
+int profile_active(prof_t *p);                 /* the one in use; makes "Default" when none */
+int profile_use(const char *name);             /* 1 when it's now in use */
+/* A name fit for the page and for a FAT folder and file name: no / \ : * ? " < > | %, control
+ * characters, leading dot or doubled spaces, PROFILE_NAME bytes at most, cut on a character; 0
+ * when nothing is left. */
+int profile_clean_name(const char *in, char *out, size_t n);
+/* A new profile, in use from now, named name (cleaned, made unique; 0: "Profile N"), its name
+ * as made into made. 1; 0 when the card can't take it, -1 at PROFILES_MAX, -2 for an empty
+ * name. */
+int profile_new(const char *name, char *made, size_t n);
+int profile_rename(const char *old, const char *name, char *made, size_t n); /* 1; 0 can't; -2 empty */
+int profile_delete(const char *name); /* not the last one; another in use if it was */
+
 void tuning_load(double v[SLIDERS]);            /* all 0 when there is no file */
 int tuning_save(const double v[SLIDERS]);       /* 1 when written */
 int tuning_flat(const double v[SLIDERS]);       /* 1 when every slider is at 0 */
@@ -77,9 +95,12 @@ int preview_song_set(const char *path);
 void song_name(const char *path, char *out, size_t n); /* its file name less the extension */
 int song_file(const char *name);                       /* 1 for an audio file's name */
 void card_root(char *out, size_t n);                   /* app_dir's parent: /mnt/mmc */
-/* app_dir/calib.txt: 1 when there is a whole one, its filters fitted (calib_fit). */
+int card_full(void);          /* 1 when the card has less than 256 KB free */
+const char *write_error(void); /* why a write failed, for a toast: the card full, or not */
+/* The active profile's calib.txt: 1 when there is a whole one, its filters fitted (calib_fit). */
 int calib_load(calib_t *c);
 int calib_load_prev(calib_t *c);               /* the one before it, calib.txt.1 */
+int calib_load_of(const char *name, calib_t *c); /* that profile's, in use or not */
 /* Written; fresh: a new session's, dated now, the one before moved to calib.txt.1. */
 int calib_save(calib_t *c, int fresh);
 int calib_discard(void);                       /* calib.txt.1 back as calib.txt, or none */
@@ -88,7 +109,7 @@ int calib_reset(void);                         /* none from now: calib.txt moved
  * tuning_bands'. */
 void profile_bands(const calib_t *c, const double v[SLIDERS], preset_t *p, int keep);
 int profile_text(const calib_t *c, const double v[SLIDERS], char *out, size_t n); /* APO text */
-const char *export_name(void);                 /* "Attune - Default.txt" */
+const char *export_name(void);                 /* "Attune - <active profile>.txt" */
 int profile_export(const calib_t *c, const double v[SLIDERS]); /* to <card>/EQ/export_name() */
 
 /* ---- tuning.c and calibrate.c: the full-screen runs of the Tuning and Calibrate rows -------- */

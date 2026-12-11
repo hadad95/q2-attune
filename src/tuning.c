@@ -45,7 +45,7 @@ static struct {
 
 static void toast(const char *msg) {
     snprintf(vs.toast, sizeof vs.toast, "%s", msg);
-    vs.toast_until = mono_ms() + TOAST_MS, vs.dirty = 1;
+    vs.toast_until = mono_ms() + TOAST_MS + 50 * (strlen(msg) > 40 ? (long long)strlen(msg) - 40 : 0), vs.dirty = 1;
 }
 
 /* ---- The filters ------------------------------------------------------------------------------- */
@@ -98,12 +98,11 @@ static void draw(void) {
     char line[300];
     preset_t p = { 0 };
     fill(0, 0, VIEW_W, VIEW_H, BG);
-    const char *sub = vs.toast[0] ? vs.toast
-                      : *preview_error() ? preview_error()
+    const char *sub = *preview_error() ? preview_error()
                       : vs.previewing   ? (snprintf(line, sizeof line, "%s%s", vs.paused ? "Paused: " : "",
                                                     vs.song), line)
                                         : vs.note;
-    header("Tuning", sub, vs.toast[0] != 0);
+    header("Tuning", sub, 0);
     profile_bands(&cal, vs.v, &p, 0);
     curve(&p, vs.bypass, 0, 0, 0);
     for (int i = 0; i < VISIBLE && vs.top + i < vs.rows; ++i) draw_row(vs.top + i, ROW_Y + i * ROW_H);
@@ -111,6 +110,7 @@ static void draw(void) {
            : slider_of(vs.sel) != -1 ? "Centre: adjust \xc2\xb7 Return: leave"
                                       : "Centre: choose \xc2\xb7 Return: leave");
     if (vs.volume >= 0 && mono_ms() < vs.volume_until) volume_box(vs.volume);
+    if (vs.toast[0]) popup(vs.toast);
     screen_show();
     vs.dirty = 0;
 }
@@ -125,8 +125,10 @@ static void select_row(int r) {
 }
 
 static void save_changes(void) {
-    if (vs.changed && tuning_save(vs.v)) vs.changed = 0;
-    if (vs.cal_changed && calib_save(&cal, 0)) vs.cal_changed = 0;
+    int failed = 0;
+    if (vs.changed) tuning_save(vs.v) ? (void)(vs.changed = 0) : (void)(failed = 1);
+    if (vs.cal_changed) calib_save(&cal, 0) ? (void)(vs.cal_changed = 0) : (void)(failed = 1);
+    if (failed) toast(card_full() ? "Not saved: the card is full" : "Not saved: couldn't write to the card");
 }
 
 static void let_go(void) {
@@ -155,7 +157,7 @@ static void press(void) {
         if (profile_export(&cal, vs.v))
             snprintf(text, sizeof text, "Saved %s", export_name()), toast(text);
         else
-            toast("Couldn't write to the card's EQ folder");
+            toast(card_full() ? "The card is full: free some space" : "Couldn't write to the card's EQ folder");
         break;
     case A_RESET:
         memset(vs.v, 0, sizeof vs.v), vs.changed = 1, chain_update(), let_go();
@@ -202,7 +204,7 @@ static void input(const event_t *e) {
             break;
         case KEY_PLAY:
             if (vs.previewing) vs.paused = !vs.paused, preview_pause(vs.paused), vs.dirty = 1;
-            else if (vs.no_song) toast("Choose a preview song on the page first");
+            else if (vs.no_song) toast("No preview song yet\nLeave Tuning, then choose one in Attune's Preview song row");
             break;
         case KEY_PREV: volume_step(-VOL_STEP); break;
         case KEY_NEXT: volume_step(VOL_STEP); break;
@@ -227,7 +229,7 @@ static void preview_begin(void) {
         return;
     }
     if (!preview_song(path, sizeof path)) {
-        snprintf(vs.note, sizeof vs.note, "No preview: choose a preview song on the page");
+        snprintf(vs.note, sizeof vs.note, "No preview song: choose one in Preview song");
         vs.no_song = 1, hold_sound();
         return;
     }
@@ -267,6 +269,7 @@ int tuning_main(int argc, char **argv) {
     vs.base = cal.have, vs.rows = vs.base + SLIDERS + ACTIONS;
     if (!screen_open()) return 1;
     if (!font_open()) LOG("tuning: no font: the screen has no text");
+    theme_init();
     chain_update();
     preview_begin();
     chain_update();
@@ -280,7 +283,13 @@ int tuning_main(int argc, char **argv) {
             input(&e), last = mono_ms();
         if (vs.apply.state == EQ_WAITING) {
             int st = eq_poll(&vs.apply);
-            if (st == EQ_OK) toast("Applied to Pod's EQ");
+            if (st == EQ_OK) {
+                prof_t prof;
+                char t[96];
+                profile_active(&prof);
+                snprintf(t, sizeof t, "Applied %s to Pod's EQ", prof.name);
+                toast(t);
+            }
             else if (st == EQ_ERROR) {
                 char t[160];
                 snprintf(t, sizeof t, "Pod's EQ: %s", vs.apply.why);

@@ -1,6 +1,7 @@
 /* Host checks (make check): Q2SPOT/1 replies, the caps file, the EQ request and its answers, the
  * log, the server over its socket, the filters, the store, and Calibrate's signals, session and fit. Q2 Pod's side is played by writing its files by hand. */
 #include "attune.h"
+#include "screen.h"
 #include "sound.h"
 #include <math.h>
 #include <signal.h>
@@ -326,7 +327,7 @@ static void check_store(void) {
     CHECK(tuning_save(v));
     tuning_load(w);
     CHECK(!memcmp(v, w, sizeof v) && !tuning_flat(w));
-    snprintf(path, sizeof path, "%s/tuning.txt", app);
+    snprintf(path, sizeof path, "%s/profiles/Default/tuning.txt", app); /* the Default profile's */
     CHECK(file_put(path, "air=99\nbody=-1.3\njunk\ntilt=\n=4\n", 31, 0));
     tuning_load(w);
     CHECK(w[SLIDERS - 1] == 4 && w[2] == -1.5 && w[0] == 0);
@@ -408,7 +409,7 @@ static void check_page_tuning(void) {
         _exit(0);
     }
     ask("Q2SPOT/1\n3\tapply\n");
-    CHECK(!strncmp(reply, "Q2SPOT/1\n3\tok\tApplied to Pod's EQ\t\n", 36));
+    CHECK(strstr(reply, "Q2SPOT/1\n3\tok\tApplied Default to Pod's EQ\t\n") == reply);
     CHECK(serve_eq.state == EQ_OK && peq_bands_on(serve_eq.text) == 2 &&
           strstr(serve_eq.text, "LSC Fc 60 Hz Gain 2 dB"));
     kill(pid, SIGTERM), waitpid(pid, 0, 0);
@@ -436,26 +437,24 @@ static double tone_power(const float *x, int n, double f) {
 }
 
 static void check_signals(void) {
-    float *a = warble(4000), *b = warble(4000), *c = warble(16000);
+    float *a = tone_burst(4000), *b = tone_burst(4000), *c = tone_burst(16000);
     CHECK(a && b && c && !memcmp(a, b, sizeof(float) * BURST)); /* the same each time */
     double sum = 0, peak = 0;
     for (int i = RAMP; i < BURST - RAMP; ++i) sum += (double)a[i] * a[i], peak = fmax(peak, fabs(a[i]));
     double rms = sqrt(sum / (BURST - 2 * RAMP));
-    CHECK(NEAR(rms, 1, 0.01) && peak <= M_SQRT2 * 1.001); /* a sine: its peak 3 dB over its RMS */
+    CHECK(NEAR(rms, 1, 0.01) && peak <= CREST); /* the loudest test (+12 dB) within PEAK_MAX */
+    CHECK(pow(10, (REF_DBFS + CAL_MAX) / 20) * CREST <= PEAK_MAX);
     CHECK(fabs(a[0]) < 1e-6 && fabs(a[BURST - 1]) < 1e-3 && fabs(a[RAMP / 4]) < 0.2);
-    /* its power within +-WARBLE_DEPTH and a little past it, none outside its third octave */
-    double in = 0, out = 0, mid = 0;
-    for (double f = 1000; f < 20000; f *= pow(2, 1.0 / 48)) {
-        double pw = tone_power(a + 4000, 16000, f);
-        if (fabs(f / 4000 - 1) <= WARBLE_DEPTH * 1.3) in += pw;
-        else if (f < 4000 * pow(2, -1.0 / 6) || f > 4000 * pow(2, 1.0 / 6)) out += pw;
-        if (fabs(f / 4000 - 1) < 0.01) mid = pw;
-    }
-    CHECK(in > 1000 * out && mid > 0);
+    /* its power at its frequency, a hundred times what a third of an octave off has; none at the
+     * octave below */
+    double at = 0, off = 0;
+    for (double d = -0.02; d <= 0.02; d += 0.005) at += tone_power(a + 4000, 16000, 4000 * (1 + d));
+    for (double d = -0.02; d <= 0.02; d += 0.005)
+        off += tone_power(a + 4000, 16000, 4000 * pow(2, 1.0 / 3) * (1 + d)) + tone_power(a + 4000, 16000, 4000 * pow(2, -1.0 / 3) * (1 + d));
+    CHECK(at > 100 * off);
     CHECK(tone_power(c + 4000, 16000, 16000) > 1000 * tone_power(c + 4000, 16000, 8000));
-    /* the sweep: the pitch moves, so no single frequency holds most of its power (a pure tone's
-     * would) */
-    CHECK(mid < 0.5 * in);
+    /* the warble: its pitch moves, so its own frequency holds less than all of it */
+    CHECK(tone_power(a + 4000, 16000, 4000) < 0.8 * at);
     /* nothing until asked; the reference alone; the pair; silence after each */
     tones_t t = { 0 };
     static float lr[2 * (PAIR_LEN + 2000)];
@@ -567,19 +566,27 @@ static void check_session(void) {
     for (int i = 0; i < CAL_BANDS; ++i) worst = fmax(worst, fabs(got[i] - M[i]));
     CHECK(worst < 3.5); /* less than the 4 dB, which the chain alone would carry whole */
     printf("one link 4 dB off: worst band %.1f dB off\n", worst);
-    /* "same" turns and tries the other side, finer */
+    /* "same": the match, where it is, and that comparison is done; louder then quieter: a turn at
+     * the middle of the two levels, the step halved */
     session_init(&s, 5);
-    int c = s.cur;
+    int c = s.cur, guard = 0;
     double l0 = s.c[c].level;
-    double down = fmax(CAL_MIN, l0 - CAL_STEP0), half = fmax(CAL_STEP_MIN, CAL_STEP0 / 2);
+    double down = fmax(CAL_MIN, l0 - CAL_STEP0);
     session_answer(&s, ANS_LOUDER); /* down a first step */
-    while (s.cur != c) session_answer(&s, ANS_QUIETER);
-    session_answer(&s, ANS_SAME); /* a turn there, then up half a step */
-    CHECK(s.c[c].nrev == 1 && s.c[c].rev[0] == down && s.c[c].level == down + half);
-    double up = s.c[c].level;
-    while (s.cur != c) session_answer(&s, ANS_QUIETER);
-    session_answer(&s, ANS_LOUDER); /* a turn after the up: its middle recorded, the finest step */
-    CHECK(s.c[c].nrev == 2 && s.c[c].step == CAL_STEP_MIN && s.c[c].rev[1] == (up + down) / 2);
+    while (s.cur != c && guard++ < 1000) session_answer(&s, ANS_QUIETER);
+    CHECK(s.cur == c && s.c[c].level == down);
+    session_answer(&s, ANS_SAME);
+    CHECK(s.c[c].done && s.c[c].nrev == 1 && s.c[c].rev[0] == down && session_diff(&s, c) == down);
+    int back = 0;
+    for (guard = 0; guard < 1000 && session_answer(&s, ANS_QUIETER) == 0; ++guard) back += s.cur == c;
+    CHECK(!back); /* never asked again */
+    session_init(&s, 7);
+    c = s.cur, l0 = s.c[c].level, guard = 0;
+    session_answer(&s, ANS_LOUDER);
+    while (s.cur != c && guard++ < 1000) session_answer(&s, ANS_LOUDER);
+    session_answer(&s, ANS_QUIETER); /* a turn: between l0 - step and its level before */
+    CHECK(s.c[c].nrev == 1 && s.c[c].rev[0] == (l0 + fmax(CAL_MIN, l0 - CAL_STEP0)) / 2 &&
+          s.c[c].step == fmax(CAL_STEP_MIN, CAL_STEP0 / 2));
     session_t u;
     session_init(&u, 999), session_init(&s, 12345);
     int differ = 0;
@@ -651,8 +658,8 @@ static void check_calib_store(void) {
     char app[PATH_N], path[PATH_N + 32];
     snprintf(app, sizeof app, "%s/card/.attune", dir);
     paths_init(app);
-    snprintf(path, sizeof path, "%s/calib.txt", app), unlink(path);
-    snprintf(path, sizeof path, "%s/calib.txt.1", app), unlink(path);
+    snprintf(path, sizeof path, "%s/profiles/Default/calib.txt", app), unlink(path);
+    snprintf(path, sizeof path, "%s/profiles/Default/calib.txt.1", app), unlink(path);
     calib_t c = { 0 }, d, e;
     CHECK(!calib_load(&d) && !d.have);
     static const double M[CAL_BANDS] = { 0, -2, -6, -3, 0, 1, 4, 2, 0, -1.5 };
@@ -666,10 +673,21 @@ static void check_calib_store(void) {
     c.strength = 30;
     CHECK(calib_save(&c, 0) && calib_load(&d) && d.strength == 30 && calib_load_prev(&e) && e.match[2] == -6);
     CHECK(NEAR(calib_diff(&d, &e), fabs(d.corr[1] - e.corr[1]) > fabs(d.corr[2] - e.corr[2]) ? fabs(d.corr[1] - e.corr[1]) : calib_diff(&d, &e), 1e-9));
+    /* a fresh one the card won't take: the one in use stays, not moved to .1 (calib.txt.next a
+     * folder with something in it, so the write's rename fails as on a full card) */
+    char next[PATH_N + 64];
+    snprintf(next, sizeof next, "%s/profiles/Default/calib.txt.next", app), mkdir(next, 0755);
+    char inside[PATH_N + 72];
+    snprintf(inside, sizeof inside, "%s/x", next), file_put(inside, "x", 1, 0);
+    calib_t f = c;
+    f.match[2] = 5;
+    CHECK(!calib_save(&f, 1) && calib_load(&d) && d.strength == 30 && d.match[2] == -4 && calib_load_prev(&e) && e.match[2] == -6);
+    unlink(inside), rmdir(next);
+    CHECK(!strcmp(write_error(), "Couldn't write to the card")); /* this disk isn't full */
     /* discard: the one before back */
     CHECK(calib_discard() && calib_load(&d) && d.match[2] == -6 && !calib_load_prev(&e));
     /* not whole, or strength out of range */
-    snprintf(path, sizeof path, "%s/calib.txt", app);
+    snprintf(path, sizeof path, "%s/profiles/Default/calib.txt", app);
     CHECK(file_put(path, "strength=55\nmatch2000=1\n", 24, 0) && !calib_load(&d));
     CHECK(calib_discard() && !calib_load(&d)); /* none before it: none at all */
     /* the page: the Calibrate row says the date and strength; Apply sends both */
@@ -693,8 +711,8 @@ static void check_calib_store(void) {
     ask("Q2SPOT/1\n3\tmenu\n");
     CHECK(!strstr(reply, "uncal") && strstr(reply, "Calibrate\tNot yet") && strstr(reply, "Send Tuning to Pod's EQ"));
     CHECK(strstr(ask("Q2SPOT/1\n4\tuncal\n"), "\terror\tThere's no calibration"));
-    snprintf(path, sizeof path, "%s/calib.txt", app), unlink(path);
-    snprintf(path, sizeof path, "%s/calib.txt.1", app), unlink(path);
+    snprintf(path, sizeof path, "%s/profiles/Default/calib.txt", app), unlink(path);
+    snprintf(path, sizeof path, "%s/profiles/Default/calib.txt.1", app), unlink(path);
     reset_eq();
     paths_init(dir);
 }
@@ -717,6 +735,11 @@ static void check_preview_song(void) {
     snprintf(p, sizeof p, "%s/a folder", card), mkdir(p, 0755);
     snprintf(p, sizeof p, "%s/B Folder", card), mkdir(p, 0755);
     snprintf(p, sizeof p, "%s/.hidden", card), mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/System Volume Information", card), mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/$RECYCLE.BIN", card), mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/LOST.DIR", card), mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/FOUND.000", card), mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/Found.Things", card), mkdir(p, 0755); /* a folder of the user's */
     snprintf(p, sizeof p, "%s/z.flac", card), touch(p);
     snprintf(p, sizeof p, "%s/A.MP3", card), touch(p);
     snprintf(p, sizeof p, "%s/cover.jpg", card), touch(p);
@@ -730,6 +753,8 @@ static void check_preview_song(void) {
     char *a = strstr(reply, "\ta folder\t"), *b = strstr(reply, "\tB Folder\t"), *c = strstr(reply, "\tA\t"),
          *z = strstr(reply, "\tz\t");
     CHECK(a && b && c && z && a < b && b < c && c < z);
+    CHECK(!strstr(reply, "System Volume") && !strstr(reply, "RECYCLE") && !strstr(reply, "LOST.DIR") &&
+          !strstr(reply, "FOUND.000") && strstr(reply, "\tFound.Things\t"));
     CHECK(!strstr(reply, "hidden") && !strstr(reply, ".attune") && !strstr(reply, "cover") &&
           !strstr(reply, "playing now") && !strstr(reply, "\tpages\t"));
     snprintf(want, sizeof want, "list\tsong\tB Folder\t\t%s/B Folder\t", card);
@@ -811,6 +836,194 @@ static void check_player_pause(void) {
     snprintf(path, sizeof path, "%s/q2-player", dir), unlink(path);
 }
 
+/* Profiles: the old single files taken into "Default", new, rename, use, delete, the page. */
+static void check_profiles(void) {
+    char app[PATH_N], path[PATH_N + 64], name[64], *s;
+    struct stat st;
+    snprintf(app, sizeof app, "%s/pcard/.attune", dir);
+    snprintf(path, sizeof path, "%s/pcard", dir), mkdir(path, 0755), mkdir(app, 0755);
+    paths_init(app);
+    /* a version before profiles left its files in app_dir: they become Default's, its folder
+     * named so */
+    snprintf(path, sizeof path, "%s/tuning.txt", app);
+    CHECK(file_put(path, "air=2\n", 6, 0));
+    double v[SLIDERS], flat[SLIDERS] = { 0 };
+    tuning_load(v);
+    prof_t p, l[PROFILES_MAX];
+    CHECK(v[SLIDERS - 1] == 2 && profile_active(&p) && !strcmp(p.name, "Default"));
+    CHECK(access(path, 0) && !strcmp(export_name(), "Attune - Default.txt"));
+    snprintf(path, sizeof path, "%s/profiles/Default/tuning.txt", app);
+    CHECK(!access(path, 0));
+    /* names: FAT's forbidden characters, %, spaces, a leading dot, length, a character never cut */
+    CHECK(profile_clean_name("  Blessing 3 / KZ:ZS10?  ", name, sizeof name) && !strcmp(name, "Blessing 3 - KZ-ZS10-"));
+    CHECK(profile_clean_name("..hidden 100%", name, sizeof name) && !strcmp(name, "hidden 100-"));
+    CHECK(!profile_clean_name("  .. ", name, sizeof name) && !profile_clean_name("", name, sizeof name));
+    CHECK(profile_clean_name("\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9"
+                             "\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9\xc3\xa9x", name, sizeof name) &&
+          strlen(name) == 40 && (name[39] & 0xc0) == 0x80);
+    CHECK(profile_clean_name("a\tb\x80" "c", name, sizeof name) && !strcmp(name, "a b-c"));
+    /* new: its folder, in use from now, its own sliders and export; a name made unique, case aside */
+    char made[64];
+    CHECK(profile_new("Blessing 3", made, sizeof made) == 1 && !strcmp(made, "Blessing 3"));
+    snprintf(path, sizeof path, "%s/profiles/Blessing 3", app);
+    CHECK(!stat(path, &st) && S_ISDIR(st.st_mode));
+    tuning_load(v);
+    CHECK(!memcmp(v, flat, sizeof v) && !strcmp(export_name(), "Attune - Blessing 3.txt"));
+    v[1] = 3, tuning_save(v);
+    CHECK(profile_new("blessing 3", made, sizeof made) == 1 && !strcmp(made, "blessing 3 2"));
+    CHECK(profile_new(0, made, sizeof made) == 1 && !strcmp(made, "Profile 4"));
+    CHECK(profile_new("  ", made, sizeof made) == -2);
+    /* a 40-byte name made unique stays within 40 bytes */
+    CHECK(profile_new("0123456789012345678901234567890123456789", made, sizeof made) == 1);
+    CHECK(profile_new("0123456789012345678901234567890123456789", made, sizeof made) == 1 && strlen(made) == 40 &&
+          !strcmp(made + 38, " 2"));
+    /* the list: by name, case aside */
+    int n = profile_list(l, PROFILES_MAX);
+    CHECK(n == 6 && !strncmp(l[0].name, "01234567890123456789012345678901234567", 38) && !strcmp(l[2].name, "Blessing 3") &&
+          !strcmp(l[3].name, "blessing 3 2") && !strcmp(l[4].name, "Default") && !strcmp(l[5].name, "Profile 4"));
+    profile_delete(l[0].name), profile_delete(l[1].name);
+    /* use: each keeps its own */
+    CHECK(profile_use("Blessing 3") && (tuning_load(v), v[1] == 3) && profile_use("Default") &&
+          (tuning_load(v), v[SLIDERS - 1] == 2 && v[1] == 0));
+    /* a name from outside that isn't a profile's, nor any path: refused */
+    CHECK(!profile_use("Nope") && !profile_use("") && !profile_use("../..") && !profile_use(".") && !profile_use("Default/.."));
+    CHECK(!profile_delete("../..") && profile_rename("..", "x", 0, 0) == 0 && profile_active(&p) && !strcmp(p.name, "Default"));
+    CHECK(strstr(ask("Q2SPOT/1\n1\tuse\t../..\n"), "\terror\tThat profile is gone"));
+    /* rename: the folder moves, the one in use follows; unique against the others, not itself */
+    CHECK(profile_rename("Profile 4", "Default", made, sizeof made) == 1 && !strcmp(made, "Default 2"));
+    CHECK(profile_rename("Default", "default", made, sizeof made) == 1 && !strcmp(made, "default")); /* case alone */
+    CHECK(profile_active(&p) && !strcmp(p.name, "default") && (tuning_load(v), v[SLIDERS - 1] == 2));
+    CHECK(profile_rename("default", "Default", 0, 0) == 1 && profile_rename("Default", " . ", 0, 0) == -2);
+    CHECK(profile_active(&p) && !strcmp(p.name, "Default"));
+    snprintf(path, sizeof path, "%s/profiles/.renaming", app);
+    CHECK(access(path, 0)); /* nothing left mid-way */
+    /* the page: the Profile row, then its level, each row naming its profile */
+    reset_eq();
+    put("q2-addon.caps", "eq screen audio2 volume player field fieldtext\n");
+    ask("Q2SPOT/1\n1\tmenu\n");
+    CHECK(strstr(reply, "list\tprofiles\tProfile\tDefault\t"));
+    ask("Q2SPOT/1\n2\tprofiles\n");
+    CHECK(strstr(reply, "action\tuse\tDefault\tIn use \xc2\xb7 Not calibrated\tDefault\t") &&
+          strstr(reply, "action\tuse\tBlessing 3\tNot calibrated\tBlessing 3\t"));
+    CHECK(strstr(reply, "field\tpnew\tNew profile\tName it for your IEMs\t\t\n"));
+    CHECK(strstr(reply, "field\tpren\tRename Default\t\tDefault\tDefault\n") && strstr(reply, "action\tpdel\tDelete Default\t"));
+    /* a choice: no toast, the mark moves */
+    CHECK(!strncmp(ask("Q2SPOT/1\n3\tuse\tBlessing 3\n"), "Q2SPOT/1\n3\tok\t\t\n", 17) && profile_active(&p) &&
+          !strcmp(p.name, "Blessing 3"));
+    /* New and Rename by field: the reply is the level, with the new name */
+    ask("Q2SPOT/1\n4\tpnew\tMoondrop Aria\n");
+    CHECK(!strncmp(reply, "Q2SPOT/1\n4\tok\t", 14) && strstr(reply, "\tMoondrop Aria\tIn use") && profile_active(&p) &&
+          !strcmp(p.name, "Moondrop Aria"));
+    ask("Q2SPOT/1\n5\tpren\tMoondrop Aria\tAria\n");
+    CHECK(strstr(reply, "\tuse\tAria\tIn use") && strstr(reply, "Rename Aria\t\tAria\tAria\n"));
+    /* a row from before the rename: gone */
+    CHECK(strstr(ask("Q2SPOT/1\n6\tuse\tMoondrop Aria\n"), "\terror\tThat profile is gone"));
+    CHECK(strstr(ask("Q2SPOT/1\n7\tpren\tAria\t***\n"), "\tok\t") && profile_active(&p) && !strcmp(p.name, "---"));
+    CHECK(strstr(ask("Q2SPOT/1\n8\tpren\t---\t  \n"), "\terror\tThat name has no letters"));
+    /* calibrated: its date on its row */
+    calib_t c = { 0 };
+    static const double M[CAL_BANDS] = { 0, -2, -6, -3, 0, 1, 4, 2, 0, -1.5 };
+    memcpy(c.match, M, sizeof M), c.have = 1, c.strength = 50;
+    CHECK(calib_save(&c, 1));
+    ask("Q2SPOT/1\n9\tprofiles\n");
+    char want[64];
+    snprintf(want, sizeof want, "\tIn use \xc2\xb7 Calibrated %.10s\t---\t", c.date);
+    CHECK(strstr(reply, want));
+    /* delete: two presses; the one in use goes and another takes its place; its folder gone */
+    ask("Q2SPOT/1\n10\tpdel\t---\n");
+    CHECK(strstr(reply, "\tok\tPress again to delete ---\t") && profile_active(&p) && !strcmp(p.name, "---"));
+    ask("Q2SPOT/1\n11\tpdel\t---\n");
+    CHECK(strstr(reply, "\tok\tDeleted ---\t") && profile_active(&p) && strcmp(p.name, "---"));
+    snprintf(path, sizeof path, "%s/profiles/---", app);
+    CHECK(access(path, 0));
+    CHECK(strstr(ask("Q2SPOT/1\n12\tpdel\t---\n"), "\terror\tThat profile is gone"));
+    /* a folder with the user's own file in it isn't deleted, nor the file */
+    snprintf(path, sizeof path, "%s/profiles/Default 2/notes.txt", app);
+    CHECK(file_put(path, "mine", 4, 0) && !profile_delete("Default 2") && !access(path, 0));
+    unlink(path);
+    /* down to one: no Delete row, and the last one stays */
+    CHECK(profile_delete("Default 2") && profile_delete("blessing 3 2") && profile_delete("Blessing 3") && !profile_delete("Default"));
+    ask("Q2SPOT/1\n13\tprofiles\n");
+    CHECK(!strstr(reply, "pdel") && profile_list(l, PROFILES_MAX) == 1);
+    /* without the field word: New makes "Profile N" with a toast; no Rename */
+    put("q2-addon.caps", "eq screen audio2 volume player\n");
+    ask("Q2SPOT/1\n14\tprofiles\n");
+    CHECK(strstr(reply, "action\tpnew\tNew profile\t") && !strstr(reply, "pren"));
+    CHECK(strstr(ask("Q2SPOT/1\n15\tpnew\n"), "\tok\tMade Profile 2\t"));
+    /* the most there can be */
+    n = profile_list(l, PROFILES_MAX);
+    for (; n < PROFILES_MAX; ++n) CHECK_QUIET(profile_new(0, 0, 0) == 1);
+    CHECK(profile_new("One more", 0, 0) == -1 && strstr(ask("Q2SPOT/1\n16\tpnew\n"), "\terror\t20 profiles at most"));
+    ask("Q2SPOT/1\n17\tprofiles\n");
+    CHECK(!strstr(reply, "pnew"));
+    /* Save: the profile's own file */
+    CHECK(profile_use("Default") && profile_export(0, flat));
+    snprintf(path, sizeof path, "%s/pcard/EQ/Attune - Default.txt", dir);
+    CHECK((s = file_get(path, 0)) != 0);
+    free(s);
+    reset_eq();
+    paths_init(dir);
+}
+
+/* The colours across Q2 Pod's themes, dark and light: Q2_POPUP as patch/games.c popup_env makes
+ * it, Light Mode's greys flipped as theme_engine.c flip_v does (paper + v (ink - paper) / 255, the
+ * light half's paper f4f4f4 and ink 171717; colours kept), each pair Attune draws readable. */
+static unsigned lflip(unsigned c) { /* a neutral grey flipped onto the light paper; colours kept */
+    unsigned r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255;
+    if (r != g || g != b) return c;
+    unsigned v = 0xf4 + (int)r * (0x17 - 0xf4) / 255;
+    return v * 0x010101u;
+}
+
+static void check_theme_case(const char *what, const char *env) {
+    theme_t was = theme;
+    setenv("Q2_POPUP", env, 1);
+    theme_init();
+    int ok = theme_contrast(TEXT, BG) >= 7 && theme_contrast(TEXT, SEL) >= 7 && theme_contrast(TEXT, BOX) >= 7 &&
+             theme_contrast(HINT, BG) >= 7 && theme_contrast(HINT, BOX) >= 7 && theme_contrast(HINT, SEL) >= 4.5 &&
+             theme_contrast(DIM, BG) >= 4.5 && theme_contrast(DIM, SEL) >= 4.5 &&
+             theme_contrast(ACCENT, BG) >= 3 && theme_contrast(ON_ACCENT, ACCENT) >= 4.5;
+    if (!ok)
+        fprintf(stderr, "theme %s (%s): text %.1f/%.1f/%.1f hint %.1f/%.1f/%.1f dim %.1f/%.1f accent %.1f on %.1f\n", what, env,
+                theme_contrast(TEXT, BG), theme_contrast(TEXT, SEL), theme_contrast(TEXT, BOX), theme_contrast(HINT, BG),
+                theme_contrast(HINT, BOX), theme_contrast(HINT, SEL), theme_contrast(DIM, BG), theme_contrast(DIM, SEL),
+                theme_contrast(ACCENT, BG), theme_contrast(ON_ACCENT, ACCENT));
+    CHECK_QUIET(ok);
+    theme = was;
+}
+
+static void check_theme(void) {
+    char env[160];
+    int cases = 0;
+    /* Modern's accents: blue, crimson, green, orange, yellow and pink (pale), graphite (neutral) */
+    static const unsigned ACC[] = { 0x2f80ed, 0xd7193f, 0x30d158, 0xff9f0a, 0xffd60a, 0xff8fb1, 0x8e8e93 };
+    for (int light = 0; light < 2; ++light) {
+        unsigned (*f)(unsigned) = light ? lflip : 0;
+#define D(c) (f ? f(c) : (c))
+        /* Minimal: a black box, white title, muted rows, a white dot and white chosen text */
+        snprintf(env, sizeof env, "minimal %06x %06x %06x %06x %06x %06x", D(0), D(0x4a4a4a), D(0xffffff), D(0x8c8c8c),
+                 D(0xffffff), D(0xffffff));
+        check_theme_case(light ? "minimal light" : "minimal dark", env), ++cases;
+        for (size_t i = 0; i < sizeof ACC / sizeof *ACC; ++i)
+            for (int st = 0; st < 2; ++st) { /* the chosen row's text: the scheme's, or white flipped */
+                snprintf(env, sizeof env, "modern %06x %06x %06x %06x %06x %06x", D(0x1c1c1c), D(0x3a3a3a), D(0xffffff),
+                         D(0xaaaaaa), ACC[i], st ? 0x000000 : light ? 0xf4f4f4 : 0xffffff);
+                check_theme_case(light ? "modern light" : "modern dark", env), ++cases;
+            }
+        /* Classic's own panel: paper and ink, its band's middle, white on it; 64 stops after */
+        snprintf(env, sizeof env, "classic %06x %06x %06x %06x %06x %06x 6d8db2 8bacd0", light ? 0xf4f4f4 : 0,
+                 light ? 0xb4b9c0 : 0x333333, light ? 0x171717 : 0xffffff, light ? 0x171717 : 0xffffff, 0x3a6fc4, 0xffffff);
+        check_theme_case(light ? "classic light" : "classic dark", env), ++cases;
+#undef D
+    }
+    /* odd ones: no variable, a text as faint as its box, a pick lost on the box */
+    unsetenv("Q2_POPUP"), check_theme_case("none", ""), ++cases;
+    check_theme_case("faint", "modern 202020 303030 383838 343434 2670d2 ffffff"), ++cases;
+    check_theme_case("lost pick", "modern f4f4f4 dddddd 171717 555555 f0f0f0 171717"), ++cases;
+    unsetenv("Q2_POPUP");
+    printf("themes: %d cases, dark and light\n", cases);
+}
+
 int main(void) {
     snprintf(dir, sizeof dir, "/tmp/attune-check.XXXXXX");
     if (!mkdtemp(dir)) return perror("mkdtemp"), 1;
@@ -832,6 +1045,8 @@ int main(void) {
     check_session();
     check_fit();
     check_calib_store();
+    check_profiles();
+    check_theme();
     check_preview_song();
     check_player_pause();
     if (!fails) {

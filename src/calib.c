@@ -19,16 +19,33 @@ static unsigned rng(unsigned *s) { /* xorshift32 */
 
 /* ---- The signals --------------------------------------------------------------------------- */
 
-float *warble(double fc) {
+float *tone_burst(double fc) {
     float *b = malloc(sizeof(float) * BURST);
     if (!b) return 0;
-    double ph = 0;
+    /* the narrow band of noise: white noise of a fixed seed through a band-pass at fc (RBJ, 0 dB
+     * at its peak), run in a while first so it starts settled */
+    double w = 2 * PI * fc / TONE_RATE, al = sin(w) / (2 * TONE_NOISE_Q), a0 = 1 + al;
+    double b0 = al / a0, b2 = -al / a0, a1 = -2 * cos(w) / a0, a2 = (1 - al) / a0;
+    double x1 = 0, x2 = 0, y1 = 0, y2 = 0, ph = 0, sn = 0, ss = 0;
+    unsigned seed = (unsigned)fc * 2654435761u | 1;
+    static double noise[BURST];
+    for (int i = -TONE_RATE / 10; i < BURST; ++i) {
+        double x = (rng(&seed) >> 8) / 8388608.0 - 1, y = b0 * x + b2 * x2 - a1 * y1 - a2 * y2;
+        x2 = x1, x1 = x, y2 = y1, y1 = y;
+        if (i >= 0) noise[i] = y, sn += y * y;
+    }
+    double sd = sqrt(sn / BURST + 1e-30), nk = TONE_NOISE / sd * M_SQRT1_2; /* against the sine's RMS */
+    for (int i = 0; i < BURST; ++i) {
+        double f = fc * (1 + TONE_WOBBLE * sin(2 * PI * TONE_WOBBLE_HZ * i / TONE_RATE));
+        ph = fmod(ph + 2 * PI * f / TONE_RATE, 2 * PI);
+        /* the noise's rare spikes rounded off past 2.5 times its RMS, so the peak stays low */
+        b[i] = (float)(sin(ph) + nk * 2.5 * sd * tanh(noise[i] / (2.5 * sd)));
+        if (i >= RAMP && i < BURST - RAMP) ss += (double)b[i] * b[i];
+    }
+    double g = 1 / sqrt(ss / (BURST - 2 * RAMP)); /* unit RMS between the ramps */
     for (int i = 0; i < BURST; ++i) {
         int e = i < RAMP ? i : BURST - 1 - i < RAMP ? BURST - 1 - i : RAMP;
-        double g = M_SQRT2 * (e < RAMP ? 0.5 - 0.5 * cos(PI * e / RAMP) : 1); /* unit RMS */
-        b[i] = (float)(g * sin(ph));
-        double f = fc * (1 + WARBLE_DEPTH * sin(2 * PI * WARBLE_HZ * i / TONE_RATE));
-        ph = fmod(ph + 2 * PI * f / TONE_RATE, 2 * PI);
+        b[i] = (float)(b[i] * g * (e < RAMP ? 0.5 - 0.5 * cos(PI * e / RAMP) : 1));
     }
     return b;
 }
@@ -99,10 +116,13 @@ int session_answer(session_t *s, int ans) {
     if (s->cur < 0 || s->c[s->cur].done) return 1;
     stair_t *b = &s->c[s->cur];
     int dir;
-    if (ans == ANS_SAME) { /* a turn where it is: then the other side of it, finer */
+    if (ans == ANS_SAME) { /* the match: a turn where it is, and the comparison is done */
         b->rev[b->nrev++] = b->level;
-        b->step = fmax(CAL_STEP_MIN, b->step / 2);
-        dir = b->dir ? -b->dir : (rng(&s->seed) & 1 ? 1 : -1);
+        b->done = 1;
+        ++b->trials, ++s->answers;
+        for (int i = 0; i < CAL_CMPS; ++i)
+            if (!s->c[i].done) return next_cmp(s), 0;
+        return 1;
     } else {
         dir = ans == ANS_LOUDER ? -1 : 1;
         if (b->dir && dir != b->dir) { /* a turn: the crossing lies between the last two levels */

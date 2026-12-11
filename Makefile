@@ -9,7 +9,7 @@ CFLAGS = -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -fno-strict-
 LDFLAGS_Q2 = -m elf32ltsmip -e __start --dynamic-linker /lib/ld-linux-mipsn8.so.1 --image-base=0x400000 -z noexecstack \
              --hash-style=sysv --build-id=none -s
 SRC = src/main.c src/common.c src/log.c src/eq.c src/serve.c src/dsp.c src/calib.c src/store.c src/handover.c
-Q2_SRC = $(SRC) src/tuning.c src/calibrate.c src/ui.c src/screen.c src/sound.c
+Q2_SRC = $(SRC) src/tuning.c src/calibrate.c src/ui.c src/theme.c src/screen.c src/sound.c
 FFMPEG ?= $(HOME)/.cache/q2/ffmpeg-4.2
 DIST = dist/.attune
 
@@ -38,10 +38,10 @@ dist/attune.zip: $(DIST)/q2-attune $(DIST)/q2app $(DIST)/run
 
 check: build/host/check
 	./build/host/check
-build/host/check: tests/check.c $(SRC) src/*.h VERSION
+build/host/check: tests/check.c $(SRC) src/theme.c src/*.h VERSION
 	@mkdir -p build/host
 	cc $(CFLAGS) -O1 -g -D_GNU_SOURCE -DHOST -fsanitize=address,undefined -Isrc -o $@ tests/check.c \
-	    $(filter-out src/main.c,$(SRC)) -lm
+	    $(filter-out src/main.c,$(SRC)) src/theme.c -lm
 
 # The preview engine built for the Q2 and run under qemu-mipsel against Q2 Pod 2.0.0's own
 # libraries (the sysroot's rootfs/), on songs ffmpeg makes here: a 1 kHz tone after 3 s of

@@ -1,9 +1,11 @@
 /* What Tuning and Calibrate draw alike (screen.h): the header, the curve, list rows and the
  * footer, over the screen's 375 x 320 view and within the glass's rounded corners. */
 #include "screen.h"
+#include "attune.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define CURVE_DB 12.0 /* the curve's top and bottom */
 
@@ -18,14 +20,42 @@ void header(const char *title, const char *sub, int bright) {
     if (sub && *sub) centred(26, sub, 15, bright ? TEXT : HINT, 270);
 }
 
-void footer(const char *hint) { centred(HINT_Y, hint, 13, HINT, 250); }
+void footer(const char *hint) { centred(HINT_Y, hint, 15, HINT, 290); }
+
+void popup(const char *msg) {
+    /* msg's words wrapped to the box (a \n breaks a line too), three lines at most */
+    enum { PX = 17, LINE = PX + 7, W = 290, PAD = 16 };
+    char lines[3][160];
+    int n = 0;
+    for (const char *s = msg; *s && n < 3;) {
+        size_t len = 0, fit = 0;
+        char try[160];
+        while (s[len] && s[len] != '\n') {
+            size_t end = len;
+            while (s[end] == ' ') ++end;
+            while (s[end] && s[end] != ' ' && s[end] != '\n') ++end;
+            if (end >= sizeof try) break;
+            memcpy(try, s, end), try[end] = 0;
+            if (fit && text_w(try, PX) > W - 2 * PAD) break;
+            fit = len = end;
+        }
+        if (!fit) fit = len = strcspn(s, "\n") < sizeof try - 1 ? strcspn(s, "\n") : sizeof try - 1;
+        snprintf(lines[n++], sizeof lines[0], "%.*s", (int)fit, s);
+        s += len;
+        while (*s == ' ' || *s == '\n') ++s;
+    }
+    int h = n * LINE + 2 * PAD - 7, x = (VIEW_W - W) / 2, y = (VIEW_H - h) / 2 - 10;
+    fill(x - 2, y - 2, W + 4, h + 4, ACCENT);
+    fill(x, y, W, h, BOX);
+    for (int i = 0; i < n; ++i) centred(y + PAD + i * LINE - 2, lines[i], PX, TEXT, W - 2 * PAD + 10);
+}
 
 void volume_box(int level) {
     char n[8];
     int w = 250, h = 74, x = (VIEW_W - w) / 2, y = 112, bw = w - 40;
     level = level < 0 ? 0 : level > 100 ? 100 : level;
     fill(x - 1, y - 1, w + 2, h + 2, AXIS);
-    fill(x, y, w, h, 0x161616);
+    fill(x, y, w, h, BOX);
     snprintf(n, sizeof n, "%d", level);
     text_at(x + 20, y + 12, "Volume", 17, TEXT);
     text_at(x + w - 20 - text_w(n, 20), y + 10, n, 20, TEXT);
@@ -51,7 +81,7 @@ void curve(const preset_t *p, int grey, const double *f, const double *db, int n
     for (int i = 0; i < 3; ++i) {
         int x = f_x(F[i]);
         fill(x, CURVE_Y, 1, CURVE_H, GRID);
-        text_at(x + 3, CURVE_Y + CURVE_H - 13, L[i], 11, AXIS);
+        text_at(x + 3, CURVE_Y + CURVE_H - 14, L[i], 12, DIM);
     }
     pix line = grey ? DIM : ACCENT;
     int zero = db_y(0), prev = -1;
@@ -79,17 +109,18 @@ void list_row(int y, int sel, int taken, const char *name, const char *val, cons
     /* one margin for every row, the corners' at the last row's foot */
     int mid = y + ROW_H / 2, left = 10 + inset(ROW_Y + VISIBLE * ROW_H - 4), right = VIEW_W - left;
     char fit[128];
+    pix fg = taken ? ON_ACCENT : TEXT;
     if (sel) fill(left - 6, y + 1, right - left + 12, ROW_H - 2, taken ? ACCENT : SEL);
     if (b) {
         int bx = 180, bw = right - 72 - bx; /* the bar, then the value */
         int zx = bx + (int)lround((b->zero - b->lo) / (b->hi - b->lo) * bw);
         int vx = bx + (int)lround((b->v - b->lo) / (b->hi - b->lo) * bw);
-        fill(bx, mid, bw, 1, taken ? TEXT : AXIS);
-        fill(zx, mid - 4, 1, 9, taken ? TEXT : DIM);
-        fill(vx < zx ? vx : zx, mid - 2, abs(vx - zx) + 1, 4, taken ? TEXT : ACCENT);
-        fill(vx - 1, mid - 6, 3, 13, TEXT);
-        text_at(left, y + 6, text_fit(name, 15, bx - 10 - left, fit, sizeof fit), 15, TEXT);
+        fill(bx, mid, bw, 1, taken ? ON_ACCENT : AXIS);
+        fill(zx, mid - 4, 1, 9, taken ? ON_ACCENT : DIM);
+        fill(vx < zx ? vx : zx, mid - 2, abs(vx - zx) + 1, 4, taken ? ON_ACCENT : ACCENT);
+        fill(vx - 1, mid - 6, 3, 13, fg);
+        text_at(left, y + 6, text_fit(name, 15, bx - 10 - left, fit, sizeof fit), 15, fg);
     } else
-        text_at(left, y + 6, text_fit(name, 15, right - left - 90, fit, sizeof fit), 15, TEXT);
-    if (val) text_at(right - text_w(val, 14), y + 7, val, 14, taken ? TEXT : DIM);
+        text_at(left, y + 6, text_fit(name, 15, right - left - 90, fit, sizeof fit), 15, fg);
+    if (val) text_at(right - text_w(val, 15), y + 6, val, 15, taken ? ON_ACCENT : HINT);
 }

@@ -18,16 +18,20 @@ extern const char *const CAL_NAME[CAL_BANDS];  /* their nominal names, "2 kHz", 
 #define RAMP (TONE_RATE / 100)          /* 10 ms raised-cosine ramps, inside the burst */
 #define GAP (TONE_RATE * 150 / 1000)    /* 150 ms */
 #define CYCLE (2 * (BURST + GAP))       /* reference, gap, test, gap */
-#define REF_DBFS -30.0                  /* the reference's RMS: modest */
-#define PEAK_MAX 0.5f                   /* every sample is held within -6 dBFS */
-#define WARBLE_DEPTH 0.05               /* a warble's sweep: +-5% of its frequency */
-#define WARBLE_HZ 5.0                   /* five sweeps a second */
-
-/* A burst of warble tone at fc: a sine whose frequency sweeps +-WARBLE_DEPTH around fc,
- * WARBLE_HZ times a second, as audiometry's warble tones do. As clear to judge as a pure tone,
- * yet spread over a narrow band, so one narrow peak or dip of the IEM can't decide the band
- * alone. Unit RMS before its ramps; malloc'd, BURST samples, the same each time. */
-float *warble(double fc);
+#define REF_DBFS -18.0                  /* the reference's RMS: loud enough to judge easily (the
+                                         * Q2 at a normal listening volume), with room for +12 dB */
+#define PEAK_MAX 0.95f                  /* every sample is held within -0.5 dBFS */
+#define TONE_WOBBLE 0.015               /* the tone's gentle warble: +-1.5% of its frequency, */
+#define TONE_WOBBLE_HZ 5.0              /* five times a second */
+#define TONE_NOISE 0.032                /* and a trace of noise in a narrow band about it, at -30 dB
+                                         * (-14 dB muffled the tone) */
+#define TONE_NOISE_Q 10.0
+/* A burst at fc: a sine with a gentle warble and a little narrow-band noise about it, so it stays
+ * clear and steady to judge (a pure sine first; a +-5% warble before it wavered through the IEM's
+ * peaks and dips) while no single narrow dip decides it. Unit RMS between its ramps, its peak
+ * within CREST of that; malloc'd, BURST samples, the same each time (the noise's seed is fc's). */
+#define CREST 1.85
+float *tone_burst(double fc);
 
 /* The sound Calibrate plays, on demand, filled a block at a time on the output thread: silence
  * until the UI asks (req raised, the rest set first), then the 1 kHz reference alone (T_REF), or

@@ -77,10 +77,11 @@ static int q2_unescape(char *s) {
     return 1;
 }
 
-/* A row added to the reply; 0 when it has no room for it. */
-static int row(rep_t *r, const char *kind, const char *uri, const char *title, const char *sub,
-               const char *ctx) {
-    const char *f[] = { kind, uri, title, sub, ctx, "" };
+/* A row added to the reply, with its position field (a field row's text to open with); 0 when it
+ * has no room for it. */
+static int row_at(rep_t *r, const char *kind, const char *uri, const char *title, const char *sub,
+                  const char *ctx, const char *pos) {
+    const char *f[] = { kind, uri, title, sub, ctx, pos };
     size_t at = r->len;
     if (r->count == ROWS_MAX) return 0;
     for (int i = 0; i < 6; ++i) {
@@ -93,6 +94,11 @@ static int row(rep_t *r, const char *kind, const char *uri, const char *title, c
     }
     r->len = at;
     return ++r->count;
+}
+
+static int row(rep_t *r, const char *kind, const char *uri, const char *title, const char *sub,
+               const char *ctx) {
+    return row_at(r, kind, uri, title, sub, ctx, "");
 }
 
 static void fail(rep_t *r, const char *status, const char *msg) {
@@ -154,9 +160,11 @@ static void menu(rep_t *r) {
     if (calib_load(&cal))
         snprintf(cal_sub, sizeof cal_sub, "%.10s, strength %d%%", cal.date, cal.strength);
     else
-        snprintf(cal_sub, sizeof cal_sub, "Not yet: about 5 minutes, IEMs in");
+        snprintf(cal_sub, sizeof cal_sub, "Not yet: about 4 minutes, IEMs in");
     row(r, "info", "", "Pod's EQ", eq_line(r, eq, sizeof eq), "");
-    row(r, "info", "", "Profiles", "Coming in a later version", "");
+    prof_t prof;
+    profile_active(&prof);
+    row(r, "list", "profiles", "Profile", prof.name, "");
     char song[PATH_N], name[256];
     if (preview_song(song, sizeof song)) song_name(song, name, sizeof name);
     row(r, "screen", "calibrate", "Calibrate", cal_sub, "");
@@ -177,6 +185,79 @@ static void about(rep_t *r) {
     row(r, "info", "", "License", "GPL-3.0", "");
 }
 
+/* ---- Profiles ------------------------------------------------------------------------------ */
+
+#define DELETE_MS 10000 /* a delete's second press within this */
+
+/* "profiles": each profile, the one in use marked; New; Rename and Delete for the one in use. A
+ * row names its profile in its context: a row from before a rename finds it gone. */
+static void profiles(rep_t *r) {
+    prof_t l[PROFILES_MAX], cur;
+    char sub[96], title[PROFILE_NAME + 16];
+    profile_active(&cur);
+    int n = profile_list(l, PROFILES_MAX), field = has_cap("field");
+    for (int i = 0; i < n; ++i) {
+        calib_t cal;
+        calib_load_of(l[i].name, &cal);
+        snprintf(sub, sizeof sub, "%s%s%.10s", !strcmp(l[i].name, cur.name) ? "In use \xc2\xb7 " : "",
+                 cal.have ? "Calibrated " : "Not calibrated", cal.have ? cal.date : "");
+        row(r, "action", "use", l[i].name, sub, l[i].name);
+    }
+    if (n < PROFILES_MAX) {
+        if (field) row(r, "field", "pnew", "New profile", "Name it for your IEMs", "");
+        else row(r, "action", "pnew", "New profile", "Named Profile N", "");
+    }
+    if (field && n) {
+        snprintf(title, sizeof title, "Rename %s", cur.name);
+        row_at(r, "field", "pren", title, "", cur.name, has_cap("fieldtext") ? cur.name : "");
+    }
+    if (n > 1) {
+        snprintf(title, sizeof title, "Delete %s", cur.name);
+        row(r, "action", "pdel", title, "Its calibration and sliders too", cur.name);
+    }
+}
+
+static void use(rep_t *r, const char *name) {
+    if (!profile_use(name)) fail(r, "error", "That profile is gone");
+    /* no toast: the list is asked again at once, its mark moved */
+}
+
+static void pnew(rep_t *r, int args, char **a) {
+    char made[PROFILE_NAME + 8];
+    int ok = profile_new(args ? a[0] : 0, made, sizeof made);
+    if (ok == -1) return fail(r, "error", "20 profiles at most");
+    if (ok == -2) return fail(r, "error", "That name has no letters");
+    if (!ok) return fail(r, "error", write_error());
+    if (args) profiles(r); /* a field's reply is the level's own */
+    else snprintf(r->msg, sizeof r->msg, "Made %.50s", made);
+}
+
+static void pren(rep_t *r, const char *old, const char *name) {
+    int ok = profile_rename(old, name, 0, 0);
+    if (ok == -2) return fail(r, "error", "That name has no letters");
+    if (!ok) return fail(r, "error", card_full() ? write_error() : "Couldn't rename it");
+    profiles(r);
+}
+
+static char del_armed[PROFILE_NAME + 8]; /* the profile a first Delete press named, "" none */
+static long long del_at;
+
+static void pdel(rep_t *r, const char *name) {
+    prof_t l[PROFILES_MAX];
+    int n = profile_list(l, PROFILES_MAX), there = 0;
+    for (int i = 0; i < n; ++i) there |= !strcmp(l[i].name, name);
+    if (!there) return fail(r, "error", "That profile is gone");
+    if (n < 2) return fail(r, "error", "The last profile stays");
+    if (strcmp(del_armed, name) || mono_ms() - del_at > DELETE_MS) {
+        snprintf(del_armed, sizeof del_armed, "%s", name), del_at = mono_ms();
+        snprintf(r->msg, sizeof r->msg, "Press again to delete %.40s", name);
+        return;
+    }
+    del_armed[0] = 0;
+    if (!profile_delete(name)) return fail(r, "error", "Couldn't delete it: its folder has other files");
+    snprintf(r->msg, sizeof r->msg, "Deleted %.50s", name);
+}
+
 /* ---- Requests ------------------------------------------------------------------------------ */
 
 /* Apply: the calibration's and Tuning's preset to Pod's EQ, the answer awaited here (Q2 Pod's page waits 15 s for a
@@ -192,8 +273,11 @@ static void apply(rep_t *r) {
     if (!profile_text(&cal, v, text, sizeof text) || !eq_send(q, text))
         return fail(r, "error", "Couldn't ask Q2 Pod");
     while (eq_poll(q) == EQ_WAITING) usleep(50000);
-    if (q->state == EQ_OK)
-        snprintf(r->msg, sizeof r->msg, "Applied to Pod's EQ");
+    if (q->state == EQ_OK) {
+        prof_t p;
+        profile_active(&p);
+        snprintf(r->msg, sizeof r->msg, "Applied %.40s to Pod's EQ", p.name);
+    }
     else if (q->state == EQ_ERROR)
         snprintf(r->msg, sizeof r->msg, "Pod's EQ: %.50s", q->why);
     else
@@ -205,9 +289,9 @@ static void save(rep_t *r) {
     calib_t cal;
     tuning_load(v), calib_load(&cal);
     if (profile_export(&cal, v))
-        snprintf(r->msg, sizeof r->msg, "Saved %s", export_name());
+        snprintf(r->msg, sizeof r->msg, "Saved %.56s", export_name());
     else
-        fail(r, "error", "Couldn't write to the card");
+        fail(r, "error", write_error());
 }
 
 /* ---- The preview song: the card's folders and songs, and the pick ----------------------- */
@@ -252,6 +336,15 @@ static int playing_song(char *path, size_t n, char *title, size_t tn) {
     return on && *path && on_card(path, real) && song_file(path);
 }
 
+/* A folder systems keep on a card for themselves, never music: Windows' and Android's, and a disk
+ * check's FOUND.000. */
+static int system_dir(const char *name) {
+    static const char *const SYS[] = { "System Volume Information", "$RECYCLE.BIN", "RECYCLER", "LOST.DIR" };
+    for (size_t i = 0; i < sizeof SYS / sizeof *SYS; ++i)
+        if (!strcasecmp(name, SYS[i])) return 1;
+    return !strncasecmp(name, "FOUND.", 6) && strlen(name) == 9 && strspn(name + 6, "0123456789") == 3;
+}
+
 /* A folder's page: its folders, then its songs, from index from; a cursor when there are more. */
 static void songs(rep_t *r, const char *dir, int from) {
     char real[PATH_MAX], chosen[PATH_N], path[PATH_MAX + 260];
@@ -266,6 +359,7 @@ static void songs(rep_t *r, const char *dir, int from) {
         snprintf(path, sizeof path, "%s/%s", real, de->d_name);
         if (stat(path, &st)) continue;
         int isdir = S_ISDIR(st.st_mode);
+        if (isdir && system_dir(de->d_name)) continue;
         if (!isdir && !(S_ISREG(st.st_mode) && song_file(de->d_name))) continue;
         if (n == cap) {
             entry_t *m = realloc(e, sizeof *e * (size_t)(cap = cap ? 2 * cap : 64));
@@ -312,7 +406,7 @@ static void pick(rep_t *r, const char *path) {
     struct stat st;
     if (!on_card(path, real) || stat(real, &st) || !S_ISREG(st.st_mode) || !song_file(real))
         return fail(r, "error", "That song isn't on the card");
-    if (!preview_song_set(real)) return fail(r, "error", "Couldn't write to the card");
+    if (!preview_song_set(real)) return fail(r, "error", write_error());
     song_name(real, name, sizeof name);
     size_t n = strlen(name);
     if (n > 40) /* the toast's room, cut before a character's first byte */
@@ -335,6 +429,16 @@ static void handle(rep_t *r, const char *op, int args, char **a) {
         if (calib_reset()) snprintf(r->msg, sizeof r->msg, "Calibration reset. Apply to update Pod's EQ");
         else fail(r, "error", "There's no calibration");
     }
+    else if (!strcmp(op, "profiles") && args <= 1 && ready)
+        profiles(r);
+    else if (!strcmp(op, "use") && args == 1 && ready)
+        use(r, a[0]);
+    else if (!strcmp(op, "pnew") && args <= 1 && ready)
+        pnew(r, args, a);
+    else if (!strcmp(op, "pren") && args == 2 && ready)
+        pren(r, a[0], a[1]);
+    else if (!strcmp(op, "pdel") && args == 1 && ready)
+        pdel(r, a[0]);
     else if (!strcmp(op, "about") && !args)
         about(r);
     else if (!strcmp(op, "apply") && !args && ready)
@@ -343,7 +447,9 @@ static void handle(rep_t *r, const char *op, int args, char **a) {
         save(r);
     else {
         int known = !strcmp(op, "menu") || !strcmp(op, "about") || !strcmp(op, "apply") ||
-                    !strcmp(op, "save") || !strcmp(op, "song") || !strcmp(op, "pick") || !strcmp(op, "uncal");
+                    !strcmp(op, "save") || !strcmp(op, "song") || !strcmp(op, "pick") || !strcmp(op, "uncal") ||
+                    !strcmp(op, "profiles") || !strcmp(op, "use") || !strcmp(op, "pnew") ||
+                    !strcmp(op, "pren") || !strcmp(op, "pdel");
         LOG("request: %s op \"%.40s\"", known ? "bad" : "unsupported", op);
         fail(r, known ? "bad" : "unsupported", known ? "Bad request" : "Not supported");
     }
