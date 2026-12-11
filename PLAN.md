@@ -2,8 +2,8 @@
 
 A Q2 Pod card app that tunes the Q2's EQ to your ears and your IEMs in two steps:
 
-1. **Calibrate**: a short listening test, inspired by AudioDore's SoundEQ Dore. You match the loudness of narrow noise bands against a reference, and the app turns your answers into a correction EQ for this IEM in your ears.
-2. **Voice**: perceptual sliders, inspired by HiBy's MSEB. You adjust words (bright/dark, warmth, presence, air) instead of frequencies, and hear the change live: Attune takes the sound and plays the song Pod was playing through its own filters, so Pod's EQ is only written once, on Apply.
+1. **Calibrate**: a short listening test, inspired by AudioDore's SoundEQ Dore. You compare the loudness of warble tones across the treble against a reference, and the app turns your answers into a correction EQ for this IEM in your ears.
+2. **Tuning**: perceptual sliders, inspired by HiBy's MSEB. You adjust words (bright/dark, warmth, presence, air) instead of frequencies, and hear the change live: Attune takes the sound and plays a preview song you choose through its own filters, so Pod's EQ is only written once, on Apply.
 
 The result is one PEQ preset, applied through Pod's own EQ and saved to the card.
 
@@ -29,8 +29,8 @@ These are from Pod main (`2.0.0 beta 1`). Re-read the sources before relying on 
   - `name=Attune`
   - `row=library`: listed in Library → Apps.
   - `wifi=0`: it never needs the network.
-  - `player=1`: Voice reads the player's state (below).
-  - `audio=2`: its full-screen runs can take the sound, for calibration and for Voice's preview, and give it back. Without the sound, music keeps playing in Pod's player.
+  - `player=1`: the page reads the player's state (the song playing, to offer as the preview song), and Tuning and Calibrate pause the player before taking the sound (below).
+  - `audio=2`: its full-screen runs can take the sound, for calibration and for Tuning's preview, and give it back. Without the sound, music keeps playing in Pod's player.
   - Runs as user 1000. No `root=1`.
 - **Page:** a list Pod draws, served by the app over the Q2SPOT/1 protocol on `/tmp/q2-attune.browse.sock`.
 - **`screen` rows:** run the app's binary full screen, with the wheel, keys and touches as datagrams on `/tmp/q2-attune.input.sock`. `Q2_URI` and `Q2_CONTEXT` tell the run which row started it. `Q2_POPUP` gives the theme's colours. Send `screen` rows only when the caps file lists `screen`.
@@ -39,24 +39,28 @@ These are from Pod main (`2.0.0 beta 1`). Re-read the sources before relying on 
   - Send one request at a time and wait for its answer.
   - Pod's PEQ takes up to 30 bands of `PK`, `LSC` and `HSC`, a preamp (Auto when there's no `Preamp:` line), and per-channel sections (`Channel: L`, `Channel: R`, `Channel: all`).
   - It keeps a separate PEQ for each output (EQ per Output). A preset applies to the output that's playing.
-- **Player state (`player=1`, caps word `player`):** `/tmp/q2-player` gives Voice the song to preview: its card path, title, artist, `status`, `sec` (seconds into the track) and `cuestart`/`cueend` (ms).
+- **Player state (`player=1`, caps word `player`):** `/tmp/q2-player` gives Tuning the song to preview: its card path, title, artist, `status`, `sec` (seconds into the track) and `cuestart`/`cueend` (ms).
 - **Card EQ folder:** `/mnt/mmc/EQ`, where Pod imports presets from. Saved profiles go there as `.txt`.
-- **Decoding:** Voice decodes the card song that was playing (`/tmp/q2-playing`, caps word `playing`) with the Q2's own FFmpeg 4.2 libraries, as q2-videos does. Calibration generates its own signals.
+- **Decoding:** Tuning decodes the preview song, a file on the card, with the Q2's own FFmpeg 4.2 libraries, as q2-videos does. Calibration generates its own signals.
 
 Check the device's `/tmp/q2-addon.caps` for `eq` and `screen`, and for the audio word, before each feature. Show a clear "needs newer Q2 Pod" page when one is missing.
 
 ## The app's pages
 
 The main page is a list:
-- **Profiles**: one per IEM. Each lists its calibration date and strength, and its voicing.
+- **Profiles**: one per IEM. Each lists its calibration date and strength, and its Tuning sliders.
 - **Calibrate**: a `screen` row that starts the test for the selected profile.
-- **Voice**: a `screen` row that opens the slider editor.
+- **Reset calibration** (only with one): Tuning and Apply go on without it; it's kept as `calib.txt.1`, the calibration before.
+- **Preview song**: a list of the card's folders and songs, to pick the song Tuning plays.
+- **Tuning**: a `screen` row that opens the slider editor.
 - **Apply** (writes the preset to Pod's EQ, once), **Save to EQ folder**. No Revert: nothing reaches Pod's EQ before Apply.
 - **About**: credits AudioDore and HiBy MSEB as inspiration.
 
 The page shows Pod's current EQ, read with `get`.
 
-## Voice: the sliders
+## Tuning: the sliders
+
+Named Voice at first, then briefly Tone; renamed Tuning throughout (`src/tuning.c`, the screen row's uri `tuning`, the slider file `tuning.txt`).
 
 These eight sliders are starting values. They will be tuned by ear on the Q2, so treat every number as provisional and keep them in one table in the code.
 
@@ -65,15 +69,16 @@ These eight sliders are starting values. They will be tuned by ear on the Q2, so
 | Tilt (Dark ↔ Bright) | LSC 1 kHz and HSC 1 kHz pair, opposite gains, Q 0.5 | ±3 dB at the ends |
 | Rumble | LSC 60 Hz, Q 0.7 | ±6 dB |
 | Body | PK 120 Hz, Q 1.0 | ±4 dB |
-| Warmth ↔ Clarity | PK 300 Hz, Q 1.0 | ±4 dB (cut is clearer) |
+| Clarity ↔ Warmth | PK 300 Hz, Q 1.0 | ±4 dB (cut is clearer, boost warmer) |
 | Presence | PK 2 kHz, Q 1.0 | ±4 dB |
 | Edge | PK 4 kHz, Q 1.4 | ±4 dB |
 | Sibilance | PK 7 kHz, Q 3.0 | 0 to −6 dB (cut only) |
 | Air | HSC 10 kHz, Q 0.7 | ±4 dB |
 
 - The wheel moves between sliders. Centre takes one, the wheel then steps it 0.5 dB, and Centre or Return releases it.
-- Voice takes the sound (`audio=2`) and plays the song Pod was playing, from where it was, through Attune's own biquads (calibration plus voicing). Every change updates the filters on the next audio buffer. A song not on the card (Spotify, a stream) is previewed with a built-in sample instead.
-- Leaving Voice: Apply writes the preset to Pod's EQ (one `.eq` request) and Save writes the `.txt`; then the sound goes back and the music resumes. A crash or Return held changes nothing: Pod gives the sound back itself.
+- The **Preview song** row on the page picks the song Tuning plays: the card's folders and songs, with "Use the song playing now" at the top when a card song is playing. Without one, Tuning asks you to choose it there; it still takes the sound (pausing the music), so Play/Pause can't start Pod's music unfiltered, and says to choose a preview song first. (Built-in samples may come later.)
+- Tuning pauses Pod's music (a `pause` through `player=1`), takes the sound (`audio=2`) and plays the preview song from its start, round again at its end, through Attune's own biquads (calibration plus Tuning's sliders). It starts by itself, and Play/Pause pauses only it. Every change updates the filters on the next audio buffer.
+- Leaving Tuning: Apply writes the preset to Pod's EQ (one `.eq` request) and Save writes the `.txt`; then the sound goes back and Pod's music waits, paused where it was (it was paused before the take, and Pod gives back a paused queue paused). A crash or Return held changes nothing: Pod gives the sound back itself.
 - Why not live Pod EQ writes: each `.eq` request is a full Apply, read every 500 ms and fsynced to `/mnt/data`, and a crash mid-edit would leave it changed.
 - A small curve preview of the combined response is drawn from the same biquad math the tests check.
 - Out of scope: MSEB's dynamics and spatial controls. Pod's EQ is filters only.
@@ -85,29 +90,36 @@ Before the test:
 - Take the sound (`audio=2`) and keep the level modest. Cap every test signal's peak, and never exceed the user's Maximum volume.
 
 Signals, generated in the app:
-- Third-octave bands of pink noise.
+- Warble tones: a sine at each band's centre whose pitch sweeps ±5% five times a second, as audiometry's warble tones do. Clearer to judge than noise (a steady pitch and level; third-octave pink noise was tried first and judged too hard to compare on the Q2), yet spread over a narrow band, so one narrow peak or dip of the IEM can't decide a band alone.
 - 500 ms bursts with 10 ms raised-cosine ramps and 150 ms gaps.
+- The reference plays at −30 dBFS RMS. The test band ranges from −12 to +12 dB around it, and every sample stays within −6 dBFS.
 
 Bands:
 - Phase 1 covers the treble: 2, 2.5, 3.15, 4, 5, 6.3, 8, 10, 12.5 and 16 kHz, where fit and insertion depth vary most.
 - The reference is a 1 kHz band at a fixed level.
 - Bass and mids can come later as an option.
 
+Comparisons (13), so that no judgement spans more than an octave except a few anchors:
+- Each band against its neighbour below (2.5 kHz against 2 kHz, … 16 kHz against 12.5 kHz), and 2 kHz against the 1 kHz reference: easy judgements, a third of an octave apart.
+- 4, 8 and 16 kHz against 1 kHz as well, so the chain of neighbours can't drift. These count half in the solve, being harder judgements.
+- Each band's match against 1 kHz is solved from all 13 results together by weighted least squares, so one misjudged comparison is outvoted rather than carried up the chain.
+
 Each trial:
-- The app alternates reference and test bursts.
-- The wheel changes the test band's level in 0.5 dB steps, and Centre accepts when the two sound equally loud.
-- Each band starts at a random offset of ±6 dB, to avoid anchoring.
-- Every band is matched twice, in shuffled order. If the two answers differ by more than 3 dB, that band is asked a third time and the median is used.
-- A session should take under 10 minutes and can be paused.
+- Each comparison plays once by itself, half a second after the test starts or the last answer: what it's against at the reference level, a 150 ms gap, then the test band. Play/Pause replays it. Lights show which is sounding. Nothing plays on the first screen until asked.
+- `<` says the test was quieter, Centre the same, `>` louder. An answer counts only after the pair has been heard.
+- Each comparison has its own staircase: it starts at a random level within ±3 dB, goes down after "louder" and up after "quieter", by 2 dB at first, halving at each turn down to 1 dB. "Same" counts as a turn at that level, then tries the other side. A turn records the middle of its two levels. It's done after 3 turns (or 6 answers), and its result is the mean of the last 2 turns. No level is shown.
+- The comparisons are interleaved at random, never the same one twice running while others remain. About 65 answers in all, about 5 minutes (chosen over ~115 answers: about 0.95 dB typical error per band instead of 0.7 in simulation, so two sessions should still agree within 2 dB).
+- On the first screen, Play/Pause (or the row) plays the reference alone, and `<` and `>` set the Q2's volume (with a volume box on screen); the volume stays as it is during the test, and is put back to what it was when Calibrate opened before the sound goes back, so the music doesn't return at the tones' level.
 
 Turning answers into EQ:
 - Each band's match is an offset. A band that sounds too loud gets cut.
-- Smooth across neighbouring bands, cap the correction at ±6 dB and prefer cuts.
-- Fit at most 8 PK filters to the smoothed curve, greedily, verified by computing the filters' combined response.
+- Smooth across neighbouring bands (1-2-1), halve boosts (prefer cuts), and cap the correction at ±6 dB.
+- Fit at most 8 PK filters to the smoothed curve from 1 to 16 kHz, greedily, to within 0.5 dB, verified by computing the filters' combined response.
+- Stored as `calib.txt` in `.attune/` (the answers and the strength; the filters are fitted again when it's read). The calibration before it stays as `calib.txt.1`, for the result's comparison and for Discard.
 - Preamp stays Auto.
 
 Strength:
-- The calibration applies at a **Strength** from 0 to 100%, defaulting to 50%.
+- The calibration applies at a **Strength** from 0 to 100%, defaulting to 50%, in 10% steps. It scales the fitted filters' gains, and is set on the result screen and in Tuning's Calibration row (heard on the song).
 - Equal-loudness matching of noise bands is not a proven target, so it stays adjustable.
 - Don't present it as a hearing test or anything medical.
 
@@ -122,7 +134,7 @@ Later, as an option: calibrate each ear separately, using Pod's `Channel: L` and
 
 ## Stack and testing
 
-- **Language (decided in phase 0):** C, built as q2-videos and q2-groovebox are: clang for mipsel hard-float (`-mfp64 -mnan=2008`), ld.lld, linked dynamically against the Q2's glibc 2.28, libasound and (Voice) FFmpeg 4.2, from a sysroot made by `tools/sysroot.sh` out of Q2 Pod 2.0.0's rootfs. Go is out: a static Go binary can't open `plug:bluealsa`. Text is drawn with stb_truetype and the font from the Q2's rootfs. License GPL-3.0, reusing q2-videos' and q2-groovebox's code.
+- **Language (decided in phase 0):** C, built as q2-videos and q2-groovebox are: clang for mipsel hard-float (`-mfp64 -mnan=2008`), ld.lld, linked dynamically against the Q2's glibc 2.28, libasound and (Tuning) FFmpeg 4.2, from a sysroot made by `tools/sysroot.sh` out of Q2 Pod 2.0.0's rootfs. Go is out: a static Go binary can't open `plug:bluealsa`. Text is drawn with stb_truetype and the font from the Q2's rootfs. License GPL-3.0, reusing q2-videos' and q2-groovebox's code.
 - **Host tests:**
   - biquad coefficients and responses, against the RBJ cookbook formulas;
   - preset text that Pod's parser rules accept: `Filter N: ON PK Fc <Hz> Hz Gain <dB> dB Q <q>`, at most 30 bands, 16 KB;
@@ -135,13 +147,14 @@ Later, as an option: calibrate each ear separately, using Pod's `Channel: L` and
 
 0. **Investigate (no code).** Read the Pod docs above and one full-screen card app's source. Confirm the screen-row and `audio=2` take/give-back protocols, how `run` launchers are written (copy the app to `/tmp`, restart loop, pid file `/tmp/q2-attune`), and the caps file on the Q2, which the user reads off the device. Report back: the chosen stack, any protocol surprises, anything this plan gets wrong.
 1. **Skeleton.** `q2app`, `run`, the main page over Q2SPOT/1 with placeholder rows, the log, and EQ `get` shown on the page. Done when it shows in Library → Apps on the Q2 and the page shows Pod's current EQ.
-2. **Voice.** The full-screen slider editor, the preview (taking the sound, decoding the card song, Attune's own filters), the curve preview, Apply and Save to EQ folder. Done when sliders change the sound live on the song that was playing, the music resumes afterwards, and the saved `.txt` imports in Pod's EQ page.
-3. **Calibrate.** Signal generation, taking and giving back the sound, the matching UI, the fit and strength. Done when a full session produces a sensible, repeatable correction (two sessions on the same IEM agreeing within about 2 dB per band), and the music resumes afterwards.
+2. **Tuning.** The full-screen slider editor, the preview (taking the sound, decoding the card song, Attune's own filters), the curve preview, Apply and Save to EQ folder. Done when sliders change the sound live on the preview song, Pod's music waits paused afterwards, and the saved `.txt` imports in Pod's EQ page.
+3. **Calibrate.** Signal generation, taking and giving back the sound, the matching UI, the fit and strength. Done when a full session produces a sensible, repeatable correction (two sessions on the same IEM agreeing within about 2 dB per band), and Pod's music waits paused afterwards, as after Tuning.
 4. **Profiles and polish.** Per-IEM profiles, theme colours from `Q2_POPUP`, an icon, the About page, handling for missing caps and full cards.
 5. **Release.** A GitHub release zip that packs `.attune/q2-attune` and its files, with a version tag on every release (never `latest`), plus a README with credits. Listing it in Pod's `sources.list` and `docs/apps.md` is a pull request the user opens themselves.
 
 ## Open questions
 
 - Should Strength default to 50% or 100%? Decide after phase 3 testing.
+- Equal loudness against 1 kHz is used as the target as is: an IEM that sounds neutral can still match several dB away from 0 in the treble, as the ear's own equal-loudness curves differ by frequency. If results come out consistently bright or dark, consider a target curve (or a different reference) before tuning Strength.
 - Does Tilt pivot at 1 kHz, or at 500 Hz to 2 kHz? Decide by ear.
 - Calibrating each ear separately: decided later than phase 3 (both ears together first).

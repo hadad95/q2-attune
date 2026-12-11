@@ -1,6 +1,6 @@
-/* The filters: Voice's sliders as bands, the bands as Equalizer APO text for Q2 Pod's EQ, and
+/* The filters: Tuning's sliders as bands, the bands as Equalizer APO text for Q2 Pod's EQ, and
  * the same bands as biquads for the preview, computed as Q2 Pod computes them (q2-pod
- * patch/peq.c, the RBJ cookbook), so what Voice plays is what Apply plays. */
+ * patch/peq.c, the RBJ cookbook), so what Tuning plays is what Apply plays. */
 #ifndef DSP_H
 #define DSP_H
 #include <stddef.h>
@@ -36,11 +36,11 @@ double preset_auto_preamp(const preset_t *p, double rate);
  * filter. Its length, or 0 when it doesn't fit in n. */
 size_t preset_text(const preset_t *p, char *out, size_t n);
 
-/* ---- Voice's sliders: PLAN.md's starting values, to be tuned by ear, in this one table ------ */
+/* ---- Tuning's sliders: PLAN.md's starting values, to be tuned by ear, in this one table ------ */
 
 #define SLIDERS 8
 typedef struct {
-    const char *key;   /* in the card's voice file */
+    const char *key;   /* in the card's tuning file */
     const char *name;  /* on screen */
     double min, max;   /* dB, the slider's ends */
     int type;          /* the band it moves (Tilt: the HSC; its LSC takes the opposite gain) */
@@ -50,9 +50,9 @@ extern const slider_t SLIDER[SLIDERS];
 enum { S_TILT }; /* the one slider that moves two bands */
 #define SLIDER_STEP 0.5
 
-/* The voicing's bands appended to p. A slider at 0 dB adds none, unless keep: the preview's
+/* Tuning's bands appended to p. A slider at 0 dB adds none, unless keep: the preview's
  * chain keeps every band in its place, so a slider crossing 0 dB keeps its band's memory. */
-void voice_bands(const double v[SLIDERS], preset_t *p, int keep);
+void tuning_bands(const double v[SLIDERS], preset_t *p, int keep);
 /* v clamped to slider i's range and its 0.5 dB steps. */
 double slider_clamp(int i, double v);
 
@@ -72,7 +72,7 @@ void chain_make(const preset_t *p, double rate, chain_t *c);
 void chain_run(const chain_t *c, chain_mem_t *m, float *lr, int frames);
 /* As chain_run, from the chain from to the chain to over the block: both run on the same input
  * (to's memory starting as a copy of from's, so both have their bands in the same places, as
- * voice_bands' keep gives) and the output fades from one to the other, so a slider's step
+ * tuning_bands' keep gives) and the output fades from one to the other, so a slider's step
  * doesn't click. m is to's memory after it. */
 void chain_fade(const chain_t *from, const chain_t *to, chain_mem_t *m, float *lr, int frames);
 

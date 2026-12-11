@@ -1,5 +1,5 @@
 /* The full-screen run's screen and input: Q2 Pod's framebuffer and the datagrams on
- * tmp_dir/q2-attune.input.sock (q2-pod docs/internals.md, Card games), and what Voice draws with. */
+ * tmp_dir/q2-attune.input.sock (q2-pod docs/internals.md, Card games), and what Tuning draws with. */
 #ifndef SCREEN_H
 #define SCREEN_H
 #include <stdint.h>
@@ -42,5 +42,43 @@ int text_w(const char *s, int px);
 void text_at(int x, int y, const char *s, int px, pix rgb); /* y: the top of the line */
 /* s cut to w pixels with an ellipsis, into out */
 const char *text_fit(const char *s, int px, int w, char *out, int n);
+
+/* ---- ui.c: what Tuning and Calibrate draw alike ------------------------------------------- */
+
+#include "dsp.h"
+#define BG 0x000000
+#define TEXT 0xffffff
+#define DIM 0x8c8c8c
+#define HINT 0xb4b4b4 /* the footer: brighter than DIM, small as it is */
+#define GRID 0x262626
+#define AXIS 0x4a4a4a
+#define SEL 0x2a2a2a
+#define ACCENT 0x2f80ed
+
+#define ROW_Y 124 /* the list: VISIBLE rows of ROW_H from here, then the hint line, which the
+                   * glass's corners leave room for only in the middle */
+#define ROW_H 28
+#define VISIBLE 6
+#define HINT_Y (ROW_Y + VISIBLE * ROW_H + 4)
+#define CURVE_Y 46
+#define CURVE_H 72
+
+void centred(int y, const char *s, int px, pix rgb, int w);
+/* The title, and under it sub (TEXT when bright, else DIM). */
+void header(const char *title, const char *sub, int bright);
+void footer(const char *hint);
+/* The volume, 0-100, in a box over the middle, while it changes. */
+void volume_box(int level);
+/* p's response from 20 Hz to 20 kHz, +-12 dB, in the accent colour or grey; dots (n of them,
+ * may be 0) marked at f[i], db[i]. */
+void curve(const preset_t *p, int grey, const double *f, const double *db, int n);
+/* "+1.5 dB", "-2.0 dB" (a real minus), "0 dB" */
+void db_text(double v, char *out, size_t n);
+/* A list row at y: its name, and on the right val; with a bar from lo to hi, its zero at zero
+ * and its knob at v, when bar. sel: highlighted; taken: being adjusted. */
+typedef struct {
+    double lo, hi, zero, v;
+} bar_t;
+void list_row(int y, int sel, int taken, const char *name, const char *val, const bar_t *bar);
 
 #endif

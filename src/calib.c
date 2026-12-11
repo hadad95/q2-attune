@@ -1,0 +1,274 @@
+/* Calibrate's signals, session and fit (calib.h). */
+#include "calib.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define PI 3.14159265358979323846
+
+const double CAL_FC[CAL_BANDS] = { 2000.0, 2519.84, 3174.80, 4000.0, 5039.68,
+                                   6349.60, 8000.0, 10079.37, 12699.21, 16000.0 };
+const char *const CAL_NAME[CAL_BANDS] = { "2 kHz", "2.5 kHz", "3.15 kHz", "4 kHz", "5 kHz",
+                                          "6.3 kHz", "8 kHz", "10 kHz", "12.5 kHz", "16 kHz" };
+
+static unsigned rng(unsigned *s) { /* xorshift32 */
+    unsigned x = *s ? *s : 0x9e3779b9u;
+    x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+    return *s = x;
+}
+
+/* ---- The signals --------------------------------------------------------------------------- */
+
+float *warble(double fc) {
+    float *b = malloc(sizeof(float) * BURST);
+    if (!b) return 0;
+    double ph = 0;
+    for (int i = 0; i < BURST; ++i) {
+        int e = i < RAMP ? i : BURST - 1 - i < RAMP ? BURST - 1 - i : RAMP;
+        double g = M_SQRT2 * (e < RAMP ? 0.5 - 0.5 * cos(PI * e / RAMP) : 1); /* unit RMS */
+        b[i] = (float)(g * sin(ph));
+        double f = fc * (1 + WARBLE_DEPTH * sin(2 * PI * WARBLE_HZ * i / TONE_RATE));
+        ph = fmod(ph + 2 * PI * f / TONE_RATE, 2 * PI);
+    }
+    return b;
+}
+
+void tones_fill(tones_t *t, float *lr, int frames) {
+    const float ref = (float)pow(10, REF_DBFS / 20);
+    if (t->quiet) {
+        t->seen = t->req, t->playing = T_NONE;
+        memset(lr, 0, sizeof(float) * 2 * (size_t)frames);
+        return;
+    }
+    if (t->req != t->seen) { /* an ask: from the start */
+        t->seen = t->req, t->playing = t->kind, t->at = 0, t->cur = t->band;
+        t->vs = t->kind == T_PAIR ? t->against : 0;
+        t->g = ref * powf(10, t->level / 20);
+    }
+    for (int i = 0; i < frames; ++i) {
+        int at = t->at, test = at - (BURST + GAP);
+        float s = 0;
+        if (t->playing == T_NONE)
+            s = 0;
+        else if (at < BURST) {
+            const float *r = t->vs > 0 && t->vs <= CAL_BANDS ? t->test[t->vs - 1] : t->ref;
+            s = r ? r[at] * ref : 0;
+        }
+        else if (t->playing == T_PAIR && test >= 0 && test < BURST && t->cur >= 0 && t->cur < CAL_BANDS &&
+                 t->test[t->cur])
+            s = t->test[t->cur][test] * t->g;
+        s = s > PEAK_MAX ? PEAK_MAX : s < -PEAK_MAX ? -PEAK_MAX : s;
+        lr[2 * i] = lr[2 * i + 1] = s;
+        if (t->playing != T_NONE && ++t->at >= (t->playing == T_REF ? BURST : PAIR_LEN))
+            t->playing = T_NONE, t->at = 0;
+    }
+}
+
+/* ---- The session --------------------------------------------------------------------------- */
+
+const cmp_t CAL_CMP[CAL_CMPS] = {
+    { 0, -1, 1 }, /* 2 kHz against 1 kHz: an octave */
+    { 1, 0, 1 },  { 2, 1, 1 }, { 3, 2, 1 }, { 4, 3, 1 }, { 5, 4, 1 },
+    { 6, 5, 1 },  { 7, 6, 1 }, { 8, 7, 1 }, { 9, 8, 1 }, /* neighbours */
+    { 3, -1, 0.5 }, { 6, -1, 0.5 }, { 9, -1, 0.5 }, /* 4, 8 and 16 kHz against 1 kHz */
+};
+
+static void next_cmp(session_t *s) {
+    int left[CAL_CMPS], n = 0, other = 0;
+    for (int i = 0; i < CAL_CMPS; ++i)
+        if (!s->c[i].done) left[n++] = i, other += i != s->cur;
+    if (!n) return;
+    int pick;
+    do pick = left[rng(&s->seed) % (unsigned)n];
+    while (other && pick == s->cur); /* never the same twice running, while there is another */
+    s->cur = pick;
+}
+
+void session_init(session_t *s, unsigned seed) {
+    memset(s, 0, sizeof *s);
+    s->seed = seed ? seed : 1;
+    for (int i = 0; i < CAL_CMPS; ++i) {
+        s->c[i].level = (double)((int)(rng(&s->seed) % (2 * CAL_START + 1)) - CAL_START);
+        s->c[i].step = CAL_STEP0;
+    }
+    s->cur = -1;
+    next_cmp(s);
+}
+
+int session_answer(session_t *s, int ans) {
+    if (s->cur < 0 || s->c[s->cur].done) return 1;
+    stair_t *b = &s->c[s->cur];
+    int dir;
+    if (ans == ANS_SAME) { /* a turn where it is: then the other side of it, finer */
+        b->rev[b->nrev++] = b->level;
+        b->step = fmax(CAL_STEP_MIN, b->step / 2);
+        dir = b->dir ? -b->dir : (rng(&s->seed) & 1 ? 1 : -1);
+    } else {
+        dir = ans == ANS_LOUDER ? -1 : 1;
+        if (b->dir && dir != b->dir) { /* a turn: the crossing lies between the last two levels */
+            b->rev[b->nrev++] = (b->level + b->prev) / 2;
+            b->step = fmax(CAL_STEP_MIN, b->step / 2);
+        }
+    }
+    b->dir = dir, b->prev = b->level;
+    b->level = fmax(CAL_MIN, fmin(CAL_MAX, b->level + dir * b->step));
+    ++b->trials, ++s->answers;
+    if (b->nrev >= CAL_REVERSALS || b->trials >= CAL_TRIALS) b->done = 1;
+    for (int i = 0; i < CAL_CMPS; ++i)
+        if (!s->c[i].done) return next_cmp(s), 0;
+    return 1;
+}
+
+double session_diff(const session_t *s, int c) {
+    const stair_t *b = &s->c[c];
+    if (!b->nrev) return b->level; /* never turned: against an end of the range */
+    int from = b->nrev > CAL_USED ? b->nrev - CAL_USED : 0;
+    double sum = 0;
+    for (int i = from; i < b->nrev; ++i) sum += b->rev[i];
+    return sum / (b->nrev - from);
+}
+
+double session_progress(const session_t *s) {
+    double p = 0;
+    for (int i = 0; i < CAL_CMPS; ++i) {
+        const stair_t *b = &s->c[i];
+        p += b->done ? 1 : fmax((double)b->nrev / CAL_REVERSALS, (double)b->trials / CAL_TRIALS);
+    }
+    return p / CAL_CMPS;
+}
+
+void session_solve(const double *d, double m[CAL_BANDS]) {
+    /* each comparison says m[test] - m[against] = d (m of 1 kHz is 0): the normal equations
+     * A'WA m = A'W d, solved by Gaussian elimination with partial pivoting */
+    double a[CAL_BANDS][CAL_BANDS + 1] = { { 0 } };
+    for (int c = 0; c < CAL_CMPS; ++c) {
+        int t = CAL_CMP[c].test, v = CAL_CMP[c].against;
+        double w = CAL_CMP[c].weight;
+        a[t][t] += w, a[t][CAL_BANDS] += w * d[c];
+        if (v >= 0) a[v][v] += w, a[t][v] -= w, a[v][t] -= w, a[v][CAL_BANDS] -= w * d[c];
+    }
+    for (int k = 0; k < CAL_BANDS; ++k) {
+        int piv = k;
+        for (int i = k + 1; i < CAL_BANDS; ++i)
+            if (fabs(a[i][k]) > fabs(a[piv][k])) piv = i;
+        for (int j = 0; j <= CAL_BANDS; ++j) {
+            double x = a[k][j];
+            a[k][j] = a[piv][j], a[piv][j] = x;
+        }
+        for (int i = k + 1; i < CAL_BANDS; ++i) {
+            double f = a[i][k] / a[k][k];
+            for (int j = k; j <= CAL_BANDS; ++j) a[i][j] -= f * a[k][j];
+        }
+    }
+    for (int k = CAL_BANDS - 1; k >= 0; --k) {
+        double x = a[k][CAL_BANDS];
+        for (int j = k + 1; j < CAL_BANDS; ++j) x -= a[k][j] * m[j];
+        m[k] = x / a[k][k];
+    }
+}
+
+/* ---- The fit ------------------------------------------------------------------------------- */
+
+double calib_target(const calib_t *c, double f) {
+    double x = log2(f / CAL_REF_HZ) * 3; /* third octaves above 1 kHz: the centres at 3 to 12 */
+    if (x <= 0) return 0;
+    if (x < 3) return c->corr[0] * x / 3;
+    if (x >= 3 + CAL_BANDS - 1) return c->corr[CAL_BANDS - 1];
+    int i = (int)x - 3;
+    double t = x - 3 - i;
+    return c->corr[i] + (c->corr[i + 1] - c->corr[i]) * t;
+}
+
+/* the fit's grid: twelfth octaves from 1 kHz to 16 kHz, the last band (nothing is known past it),
+ * at 48 kHz (Q2 Pod's EQ runs at the song's rate; 44.1 and 48 kHz differ by under 0.1 dB up to
+ * there for these filters); misses under the answers' own step are left */
+#define GRID 49
+#define FIT_RATE 48000.0
+#define FIT_TOL 0.5
+static double grid_f(int k) { return CAL_REF_HZ * pow(2, k / 12.0); }
+
+static double band_db(const band_t *b, double f) {
+    preset_t one = { 1, { *b } };
+    return preset_db(&one, f, FIT_RATE);
+}
+
+static void response(const calib_t *c, double *resp) {
+    preset_t p = { 0 };
+    calib_bands(c, 100, &p, 0);
+    for (int k = 0; k < GRID; ++k) resp[k] = preset_db(&p, grid_f(k), FIT_RATE);
+}
+
+static double r1(double v, double step) { return round(v / step) * step + 0.0; }
+
+void calib_fit(calib_t *c) {
+    static const double Q[] = { 0.7, 1.0, 1.4, 2.0, 2.8, 4.0 };
+    double tgt[GRID], resp[GRID];
+    /* the correction: smoothed (1 2 1 across neighbours), boosts halved, capped */
+    for (int i = 0; i < CAL_BANDS; ++i) {
+        double m = c->match[i], s;
+        if (i == 0) s = (2 * m + c->match[1]) / 3;
+        else if (i == CAL_BANDS - 1) s = (2 * m + c->match[i - 1]) / 3;
+        else s = (c->match[i - 1] + 2 * m + c->match[i + 1]) / 4;
+        if (s > 0) s /= 2;
+        c->corr[i] = r1(fmax(-CAL_CAP, fmin(CAL_CAP, s)), 0.1);
+    }
+    for (int k = 0; k < GRID; ++k) tgt[k] = calib_target(c, grid_f(k)), resp[k] = 0;
+    c->nf = 0;
+    while (c->nf < CAL_FILTERS) {
+        int at = 0;
+        for (int k = 1; k < GRID; ++k)
+            if (fabs(tgt[k] - resp[k]) > fabs(tgt[at] - resp[at])) at = k;
+        double miss = tgt[at] - resp[at];
+        if (fabs(miss) < FIT_TOL) break;
+        band_t best = { F_PK, grid_f(at), miss, 1 };
+        double best_e = INFINITY;
+        for (unsigned q = 0; q < sizeof Q / sizeof *Q; ++q) {
+            band_t b = { F_PK, grid_f(at), miss, Q[q] };
+            double e = 0;
+            for (int k = 0; k < GRID; ++k) {
+                double d = tgt[k] - resp[k] - band_db(&b, grid_f(k));
+                e += d * d;
+            }
+            if (e < best_e) best_e = e, best = b;
+        }
+        c->f[c->nf++] = best;
+        /* the gains settled together: each moved by the miss at its centre */
+        for (int pass = 0; pass < 6; ++pass) {
+            response(c, resp);
+            for (int j = 0; j < c->nf; ++j) {
+                double fj = c->f[j].fc, mj = calib_target(c, fj);
+                preset_t p = { 0 };
+                calib_bands(c, 100, &p, 0);
+                mj -= preset_db(&p, fj, FIT_RATE);
+                c->f[j].gain = fmax(-2 * CAL_CAP, fmin(2 * CAL_CAP, c->f[j].gain + 0.8 * mj));
+            }
+        }
+        response(c, resp);
+    }
+    /* as the preset text gives them, so the preview and Apply run the same filters */
+    int n = 0;
+    for (int j = 0; j < c->nf; ++j) {
+        band_t b = { F_PK, round(c->f[j].fc), r1(c->f[j].gain, 0.1), r1(c->f[j].q, 0.01) };
+        if (fabs(b.gain) >= 0.1) c->f[n++] = b;
+    }
+    c->nf = n;
+    response(c, resp);
+    c->err = 0;
+    for (int k = 0; k < GRID; ++k)
+        if (grid_f(k) >= 1600 && grid_f(k) <= 16000) c->err = fmax(c->err, fabs(tgt[k] - resp[k]));
+}
+
+void calib_bands(const calib_t *c, int strength, preset_t *p, int keep) {
+    if (!c->have && !c->nf) return;
+    for (int j = 0; j < c->nf && p->n < BANDS_MAX; ++j) {
+        band_t b = c->f[j];
+        b.gain = r1(b.gain * strength / 100, 0.01);
+        if (b.gain || keep) p->b[p->n++] = b;
+    }
+}
+
+double calib_diff(const calib_t *a, const calib_t *b) {
+    double d = 0;
+    for (int i = 0; i < CAL_BANDS; ++i) d = fmax(d, fabs(a->corr[i] - b->corr[i]));
+    return d;
+}

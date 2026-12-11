@@ -8,8 +8,8 @@ CC_Q2 = clang -D_GNU_SOURCE --target=mipsel-linux-gnu --sysroot=$(SYSROOT) -marc
 CFLAGS = -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -fno-strict-aliasing -DVERSION='"$(VERSION)"'
 LDFLAGS_Q2 = -m elf32ltsmip -e __start --dynamic-linker /lib/ld-linux-mipsn8.so.1 --image-base=0x400000 -z noexecstack \
              --hash-style=sysv --build-id=none -s
-SRC = src/main.c src/common.c src/log.c src/eq.c src/serve.c src/dsp.c src/store.c src/handover.c
-Q2_SRC = $(SRC) src/voice.c src/screen.c src/sound.c
+SRC = src/main.c src/common.c src/log.c src/eq.c src/serve.c src/dsp.c src/calib.c src/store.c src/handover.c
+Q2_SRC = $(SRC) src/tuning.c src/calibrate.c src/ui.c src/screen.c src/sound.c
 FFMPEG ?= $(HOME)/.cache/q2/ffmpeg-4.2
 DIST = dist/.attune
 
@@ -45,7 +45,8 @@ build/host/check: tests/check.c $(SRC) src/*.h VERSION
 
 # The preview engine built for the Q2 and run under qemu-mipsel against Q2 Pod 2.0.0's own
 # libraries (the sysroot's rootfs/), on songs ffmpeg makes here: a 1 kHz tone after 3 s of
-# silence, as FLAC, MP3 and 96 kHz 24-bit FLAC, each previewed from 3 s on, flat and voiced.
+# silence, as FLAC, MP3 and 96 kHz 24-bit FLAC, each previewed from 3 s on, flat and with Tuning's sliders; then
+# Calibrate's signals through the same output.
 ROOTFS = $(SYSROOT)/rootfs
 SONGS = build/songs/tone.flac build/songs/tone.mp3 build/songs/tone96.flac
 check-q2: build/q2/q2_preview $(SONGS)
@@ -55,6 +56,8 @@ check-q2: build/q2/q2_preview $(SONGS)
 	            qemu-mipsel build/q2/q2_preview build/songs/out.raw $$s 3 -12 $$v || exit 1; \
 	    done; \
 	done
+	QEMU_LD_PREFIX=$(ROOTFS) QEMU_CPU=P5600 ALSA_CONFIG_PATH=$(ROOTFS)/usr/share/alsa/alsa.conf \
+	    qemu-mipsel build/q2/q2_preview build/songs/out.raw tones
 build/q2/q2_preview: build/q2/q2_preview.o $(filter-out build/q2/main.o,$(Q2_SRC:src/%.c=build/q2/%.o)) build/q2/crt-q2.o
 	ld.lld $(filter-out -s,$(LDFLAGS_Q2)) -o $@ $^ $(LIBS_Q2:%=$(SYSROOT)/lib/%)
 build/q2/q2_preview.o: tests/q2_preview.c src/*.h

@@ -60,3 +60,37 @@ void sound_give(void) {
     LOG("sound: given back%s", ok ? "" : " (couldn't write the request: Q2 Pod does it at the end)");
     taken = 0;
 }
+
+void volume_ask(const char *text) {
+    char path[PATH_N];
+    snprintf(path, sizeof path, "%s/q2-attune.volume", tmp_dir);
+    file_put(path, text, strlen(text), 0);
+}
+
+#define PLAYER_WAIT_MS 1500 /* Q2 Pod reads the request within about 30 ms */
+
+int player_pause(void) {
+    char path[PATH_N], done[PATH_N], body[64], seq[24], *st;
+    if (!has_cap("player")) return 0;
+    snprintf(path, sizeof path, "%s/q2-player", tmp_dir);
+    st = file_get(path, 0);
+    int playing = st && (!strncmp(st, "status=playing", 14) || strstr(st, "\nstatus=playing"));
+    free(st);
+    if (!playing) return 1;
+    snprintf(seq, sizeof seq, "%llx", (unsigned long long)mono_ms());
+    snprintf(path, sizeof path, "%s/q2-attune.player", tmp_dir);
+    snprintf(done, sizeof done, "%s/q2-attune.player.done", tmp_dir);
+    int n = snprintf(body, sizeof body, "%s\npause\n", seq);
+    if (!file_put(path, body, (size_t)n, 0)) return LOG("player: can't ask for a pause"), 0;
+    size_t sl = strlen(seq);
+    for (long long end = mono_ms() + PLAYER_WAIT_MS; mono_ms() < end; usleep(20000)) {
+        char *a = file_get(done, 0);
+        int mine = a && !strncmp(a, seq, sl) && a[sl] == ' ';
+        int ok = mine && !strncmp(a + sl, " ok", 3);
+        if (mine) LOG("player: pause %s", ok ? "done" : a + sl + 1);
+        free(a);
+        if (mine) return ok;
+    }
+    LOG("player: no answer to the pause");
+    return 0;
+}

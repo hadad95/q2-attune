@@ -12,7 +12,7 @@ const slider_t SLIDER[SLIDERS] = {
     { "tilt", "Tilt (Dark \xe2\x86\x94 Bright)", -3, 3, F_HSC, 1000, 0.5 },
     { "rumble", "Rumble", -6, 6, F_LSC, 60, 0.7 },
     { "body", "Body", -4, 4, F_PK, 120, 1.0 },
-    { "warmth", "Warmth \xe2\x86\x94 Clarity", -4, 4, F_PK, 300, 1.0 },
+    { "warmth", "Clarity \xe2\x86\x94 Warmth", -4, 4, F_PK, 300, 1.0 }, /* + warmer: a boost */
     { "presence", "Presence", -4, 4, F_PK, 2000, 1.0 },
     { "edge", "Edge", -4, 4, F_PK, 4000, 1.4 },
     { "sibilance", "Sibilance", -6, 0, F_PK, 7000, 3.0 },
@@ -106,7 +106,7 @@ static void add(preset_t *p, int keep, int type, double fc, double gain, double 
     if ((gain || keep) && p->n < BANDS_MAX) p->b[p->n++] = (band_t){ type, fc, gain + 0.0, q };
 }
 
-void voice_bands(const double v[SLIDERS], preset_t *p, int keep) {
+void tuning_bands(const double v[SLIDERS], preset_t *p, int keep) {
     for (int i = 0; i < SLIDERS; ++i) {
         const slider_t *s = &SLIDER[i];
         if (i == S_TILT) add(p, keep, F_LSC, s->fc, -v[i], s->q);

@@ -3,6 +3,7 @@
  * rows ($Q2_URI set). This is what the parts share. */
 #ifndef ATTUNE_H
 #define ATTUNE_H
+#include "calib.h"
 #include "dsp.h"
 #include <stddef.h>
 
@@ -65,18 +66,35 @@ int eq_answer(eq_t *q, const char *done);
 int peq_bands_on(const char *text);
 int peq_auto_preamp(const char *text);
 
-/* ---- store.c: Voice's sliders on the card, and the export to the card's EQ folder --------- */
+/* ---- store.c: Tuning's sliders and the calibration on the card, and the export ------------- */
 
-void voice_load(double v[SLIDERS]);            /* all 0 when there is no file */
-int voice_save(const double v[SLIDERS]);       /* 1 when written */
-int voice_flat(const double v[SLIDERS]);       /* 1 when every slider is at 0 */
-int voice_text(const double v[SLIDERS], char *out, size_t n); /* the preset's APO text */
+void tuning_load(double v[SLIDERS]);            /* all 0 when there is no file */
+int tuning_save(const double v[SLIDERS]);       /* 1 when written */
+int tuning_flat(const double v[SLIDERS]);       /* 1 when every slider is at 0 */
+/* The song Tuning previews, chosen on the page: its path, 1 when one is chosen. */
+int preview_song(char *out, size_t n);
+int preview_song_set(const char *path);
+void song_name(const char *path, char *out, size_t n); /* its file name less the extension */
+int song_file(const char *name);                       /* 1 for an audio file's name */
+void card_root(char *out, size_t n);                   /* app_dir's parent: /mnt/mmc */
+/* app_dir/calib.txt: 1 when there is a whole one, its filters fitted (calib_fit). */
+int calib_load(calib_t *c);
+int calib_load_prev(calib_t *c);               /* the one before it, calib.txt.1 */
+/* Written; fresh: a new session's, dated now, the one before moved to calib.txt.1. */
+int calib_save(calib_t *c, int fresh);
+int calib_discard(void);                       /* calib.txt.1 back as calib.txt, or none */
+int calib_reset(void);                         /* none from now: calib.txt moved to calib.txt.1 */
+/* The preset: the calibration at its strength (c may be 0), then Tuning's sliders. keep as
+ * tuning_bands'. */
+void profile_bands(const calib_t *c, const double v[SLIDERS], preset_t *p, int keep);
+int profile_text(const calib_t *c, const double v[SLIDERS], char *out, size_t n); /* APO text */
 const char *export_name(void);                 /* "Attune - Default.txt" */
-int voice_export(const double v[SLIDERS]);     /* to <card>/EQ/export_name(); 1 when written */
+int profile_export(const calib_t *c, const double v[SLIDERS]); /* to <card>/EQ/export_name() */
 
-/* ---- voice.c: the full-screen run of the Voice row ($Q2_URI "voice") ---------------------- */
+/* ---- tuning.c and calibrate.c: the full-screen runs of the Tuning and Calibrate rows -------- */
 
-int voice_main(int argc, char **argv);
+int tuning_main(int argc, char **argv);
+int calibrate_main(int argc, char **argv);
 
 /* ---- serve.c ------------------------------------------------------------------------------- */
 

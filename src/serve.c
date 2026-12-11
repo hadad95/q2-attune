@@ -5,9 +5,13 @@
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
+#include <dirent.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/prctl.h>
+#include <sys/stat.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -140,18 +144,26 @@ static void menu(rep_t *r) {
         row(r, "list", "about", "About", "", "");
         return;
     }
-    const char *later = "Coming in a later version";
     double v[SLIDERS];
-    char sub[64];
+    char sub[64], cal_sub[96];
+    calib_t cal;
     int set = 0;
-    voice_load(v);
+    tuning_load(v);
     for (int i = 0; i < SLIDERS; ++i) set += v[i] != 0;
     if (set) snprintf(sub, sizeof sub, "%d slider%s set", set, set == 1 ? "" : "s");
+    if (calib_load(&cal))
+        snprintf(cal_sub, sizeof cal_sub, "%.10s, strength %d%%", cal.date, cal.strength);
+    else
+        snprintf(cal_sub, sizeof cal_sub, "Not yet: about 5 minutes, IEMs in");
     row(r, "info", "", "Pod's EQ", eq_line(r, eq, sizeof eq), "");
-    row(r, "info", "", "Profiles", "None yet", "");
-    row(r, "info", "", "Calibrate", later, "");
-    row(r, "screen", "voice", "Voice", set ? sub : "Flat", "");
-    row(r, "action", "apply", "Apply", "Voice's sliders, to Pod's EQ", "");
+    row(r, "info", "", "Profiles", "Coming in a later version", "");
+    char song[PATH_N], name[256];
+    if (preview_song(song, sizeof song)) song_name(song, name, sizeof name);
+    row(r, "screen", "calibrate", "Calibrate", cal_sub, "");
+    if (cal.have) row(r, "action", "uncal", "Reset calibration", "Stop using this calibration", "");
+    row(r, "list", "song", "Preview song", preview_song(song, sizeof song) ? name : "None yet: choose one for Tuning", "");
+    row(r, "screen", "tuning", "Tuning", set ? sub : "Flat", "");
+    row(r, "action", "apply", "Apply", cal.have ? "Send calibration and Tuning to Pod's EQ" : "Send Tuning to Pod's EQ", "");
     row(r, "action", "save", "Save to EQ folder", export_name(), "");
     row(r, "list", "about", "About", "", "");
 }
@@ -159,7 +171,7 @@ static void menu(rep_t *r) {
 static void about(rep_t *r) {
     row(r, "info", "", "Attune", "Version " VERSION, "");
     row(r, "info", "", "Calibrate is inspired by", "AudioDore's SoundEQ Dore", "");
-    row(r, "info", "", "Voice is inspired by", "HiBy's MSEB", "");
+    row(r, "info", "", "Tuning is inspired by", "HiBy's MSEB", "");
     row(r, "info", "", "Not affiliated with AudioDore or HiBy", "", "");
     row(r, "info", "", "Not a hearing test", "Attune tunes the sound to your taste and IEMs", "");
     row(r, "info", "", "License", "GPL-3.0", "");
@@ -167,16 +179,17 @@ static void about(rep_t *r) {
 
 /* ---- Requests ------------------------------------------------------------------------------ */
 
-/* Apply: Voice's preset to Pod's EQ, the answer awaited here (Q2 Pod's page waits 15 s for a
+/* Apply: the calibration's and Tuning's preset to Pod's EQ, the answer awaited here (Q2 Pod's page waits 15 s for a
  * reply; its answer comes within a second), its outcome the toast. */
 static void apply(rep_t *r) {
     double v[SLIDERS];
     char text[4096];
     eq_t *q = &serve_eq;
-    voice_load(v);
+    calib_t cal;
+    tuning_load(v), calib_load(&cal);
     if (q->state == EQ_WAITING) /* the page's own get: its answer first */
         while (eq_poll(q) == EQ_WAITING) usleep(50000);
-    if (!voice_text(v, text, sizeof text) || !eq_send(q, text))
+    if (!profile_text(&cal, v, text, sizeof text) || !eq_send(q, text))
         return fail(r, "error", "Couldn't ask Q2 Pod");
     while (eq_poll(q) == EQ_WAITING) usleep(50000);
     if (q->state == EQ_OK)
@@ -189,17 +202,139 @@ static void apply(rep_t *r) {
 
 static void save(rep_t *r) {
     double v[SLIDERS];
-    voice_load(v);
-    if (voice_export(v))
+    calib_t cal;
+    tuning_load(v), calib_load(&cal);
+    if (profile_export(&cal, v))
         snprintf(r->msg, sizeof r->msg, "Saved %s", export_name());
     else
         fail(r, "error", "Couldn't write to the card");
 }
 
-static void handle(rep_t *r, const char *op, int args) {
+/* ---- The preview song: the card's folders and songs, and the pick ----------------------- */
+
+#define SONG_ROWS 50 /* a page of the browser */
+
+typedef struct {
+    char name[256];
+    int dir;
+} entry_t;
+
+static int entry_cmp(const void *a, const void *b) {
+    const entry_t *x = a, *y = b;
+    return x->dir != y->dir ? y->dir - x->dir : strcasecmp(x->name, y->name);
+}
+
+/* path, resolved, when it is the card's root or within it, into out (PATH_MAX) */
+static int on_card(const char *path, char *out) {
+    char root[PATH_N], rr[PATH_MAX];
+    card_root(root, sizeof root);
+    if (!realpath(root, rr) || !realpath(path, out)) return 0;
+    size_t n = strlen(rr);
+    return !strncmp(out, rr, n) && (out[n] == 0 || out[n] == '/');
+}
+
+/* The song the player has, when it's on the card (player=1's state). */
+static int playing_song(char *path, size_t n, char *title, size_t tn) {
+    char f[PATH_N], *s;
+    int on = 0;
+    *path = *title = 0;
+    snprintf(f, sizeof f, "%s/q2-player", tmp_dir);
+    if (!(s = file_get(f, 0))) return 0;
+    for (char *l = s, *next; *l; l = next) {
+        next = l + strcspn(l, "\n");
+        if (*next) *next++ = 0;
+        if (!strcmp(l, "status=playing") || !strcmp(l, "status=paused")) on = 1;
+        else if (!strncmp(l, "path=", 5)) snprintf(path, n, "%s", l + 5);
+        else if (!strncmp(l, "title=", 6)) snprintf(title, tn, "%s", l + 6);
+    }
+    free(s);
+    char real[PATH_MAX];
+    return on && *path && on_card(path, real) && song_file(path);
+}
+
+/* A folder's page: its folders, then its songs, from index from; a cursor when there are more. */
+static void songs(rep_t *r, const char *dir, int from) {
+    char real[PATH_MAX], chosen[PATH_N], path[PATH_MAX + 260];
+    if (!on_card(dir, real)) return fail(r, "error", "That folder isn't on the card");
+    DIR *d = opendir(real);
+    if (!d) return fail(r, "error", "Couldn't read that folder");
+    entry_t *e = 0;
+    int n = 0, cap = 0;
+    for (struct dirent *de; (de = readdir(d));) {
+        struct stat st;
+        if (de->d_name[0] == '.') continue; /* hidden, the app folders among them */
+        snprintf(path, sizeof path, "%s/%s", real, de->d_name);
+        if (stat(path, &st)) continue;
+        int isdir = S_ISDIR(st.st_mode);
+        if (!isdir && !(S_ISREG(st.st_mode) && song_file(de->d_name))) continue;
+        if (n == cap) {
+            entry_t *m = realloc(e, sizeof *e * (size_t)(cap = cap ? 2 * cap : 64));
+            if (!m) break;
+            e = m;
+        }
+        snprintf(e[n].name, sizeof e[n].name, "%s", de->d_name), e[n++].dir = isdir;
+    }
+    closedir(d);
+    if (n) qsort(e, (size_t)n, sizeof *e, entry_cmp);
+    preview_song(chosen, sizeof chosen);
+    int i = from;
+    for (; i < n; ++i) {
+        char name[256];
+        snprintf(path, sizeof path, "%s/%s", real, e[i].name);
+        if (e[i].dir ? !row(r, "list", "song", e[i].name, "", path)
+                     : (song_name(e[i].name, name, sizeof name),
+                        !row(r, "action", "pick", name, strcmp(path, chosen) ? "" : "Preview song", path)))
+            break;
+    }
+    if (i < n) /* the rest on the next page, which Q2 Pod asks for itself with "pages" */
+        snprintf(r->cursor, sizeof r->cursor, "%d", i), snprintf(r->msg, sizeof r->msg, "%s", has_cap("pages") ? "pages" : "");
+    if (!n && !from && !r->count) row(r, "info", "", "No folders or songs here", "", "");
+    free(e);
+}
+
+/* "song": the song playing, then the card's root; "song DIR": that folder; a cursor last. */
+static void song_level(rep_t *r, int args, char **a) {
+    char root[PATH_N], path[PATH_N], title[256];
+    const char *dir = args && a[0][0] == '/' ? a[0] : 0;
+    const char *cur = args && a[args - 1][0] != '/' ? a[args - 1] : 0;
+    int from = cur ? atoi(cur) : 0;
+    card_root(root, sizeof root);
+    if (!dir && !from && playing_song(path, sizeof path, title, sizeof title)) {
+        char name[256];
+        song_name(path, name, sizeof name);
+        row(r, "action", "pick", "Use the song playing now", *title ? title : name, path);
+    }
+    songs(r, dir ? dir : root, from < 0 ? 0 : from);
+}
+
+static void pick(rep_t *r, const char *path) {
+    char real[PATH_MAX], name[256];
+    struct stat st;
+    if (!on_card(path, real) || stat(real, &st) || !S_ISREG(st.st_mode) || !song_file(real))
+        return fail(r, "error", "That song isn't on the card");
+    if (!preview_song_set(real)) return fail(r, "error", "Couldn't write to the card");
+    song_name(real, name, sizeof name);
+    size_t n = strlen(name);
+    if (n > 40) /* the toast's room, cut before a character's first byte */
+        for (n = 40; n && ((unsigned char)name[n] & 0xc0) == 0x80;) --n;
+    name[n] = 0;
+    for (char *c = name; *c; ++c) /* the message goes out as it is: none of these in it */
+        if (*c == '%' || *c == '\t' || *c == '\n' || *c == '\r') *c = ' ';
+    snprintf(r->msg, sizeof r->msg, "Preview song: %.40s", name); /* already cut: the bound is gcc's */
+}
+
+static void handle(rep_t *r, const char *op, int args, char **a) {
     int ready = !missing_cap();
     if (!strcmp(op, "menu") && args < 2)
         menu(r);
+    else if (!strcmp(op, "song") && args <= 2 && ready)
+        song_level(r, args, a);
+    else if (!strcmp(op, "pick") && args == 1 && ready)
+        pick(r, a[0]);
+    else if (!strcmp(op, "uncal") && !args && ready) {
+        if (calib_reset()) snprintf(r->msg, sizeof r->msg, "Calibration reset. Apply to update Pod's EQ");
+        else fail(r, "error", "There's no calibration");
+    }
     else if (!strcmp(op, "about") && !args)
         about(r);
     else if (!strcmp(op, "apply") && !args && ready)
@@ -208,7 +343,7 @@ static void handle(rep_t *r, const char *op, int args) {
         save(r);
     else {
         int known = !strcmp(op, "menu") || !strcmp(op, "about") || !strcmp(op, "apply") ||
-                    !strcmp(op, "save");
+                    !strcmp(op, "save") || !strcmp(op, "song") || !strcmp(op, "pick") || !strcmp(op, "uncal");
         LOG("request: %s op \"%.40s\"", known ? "bad" : "unsupported", op);
         fail(r, known ? "bad" : "unsupported", known ? "Bad request" : "Not supported");
     }
@@ -232,7 +367,7 @@ size_t serve_reply(const char *req, size_t n, char *out) {
     if (k < 2 || k > 4 || !*f[0] || strlen(f[0]) > 10 || f[0][strspn(f[0], "0123456789")])
         fail(&r, "bad", "Bad request");
     else
-        id = f[0], handle(&r, f[1], k - 2);
+        id = f[0], handle(&r, f[1], k - 2, f + 2);
     size_t head = (size_t)snprintf(out, HEAD_MAX, "Q2SPOT/1\n%s\t%s\t%s\t%s\n", id, r.status, r.msg,
                                    r.cursor);
     memcpy(out + head, r.rows, r.len);

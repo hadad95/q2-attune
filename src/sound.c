@@ -1,4 +1,4 @@
-/* Voice's preview (sound.h). Two threads: the decoder fills a ring of 48 kHz float stereo from
+/* Tuning's preview (sound.h). Two threads: the decoder fills a ring of 48 kHz float stereo from
  * the song (FFmpeg 4.2, the Q2's own libraries, resampled by libswresample), and the output
  * thread filters a block at a time and writes it to ALSA as S16. The output's handling is
  * q2-groovebox's audio.c (GPL-3.0), which follows q2-pod's q2video: "usb" is the USB DAC's card
@@ -8,6 +8,7 @@
  * LIBASOUND_THREAD_SAFE=0, and the MIPS FPU traps on denormals, so both threads flush them. */
 #include "sound.h"
 #include "attune.h"
+#include "calib.h"
 #include <alsa/asoundlib.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -43,6 +44,7 @@ static int ring_head, ring_len; /* frames: where the next is read, and how many 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t room = PTHREAD_COND_INITIALIZER, filled = PTHREAD_COND_INITIALIZER;
 static volatile int decoding; /* the decoder is on its song: a short ring is waited for */
+static tones_t *volatile tones; /* Calibrate's signals instead of a song */
 static volatile int running, paused;
 static char error[96];
 
@@ -238,6 +240,8 @@ static void *out_thread(void *arg) {
         }
         if (paused)
             memset(lr, 0, sizeof lr);
+        else if (tones)
+            tones_fill(tones, lr, PERIOD);
         else
             ring_pull(lr, PERIOD);
         if (chain_new) {
@@ -291,8 +295,22 @@ static int pcm_open(void) {
     return 1;
 }
 
+/* the output thread alone, on Calibrate's signals, the chain flat */
+int tones_start(tones_t *t) {
+    if (running || !taken) return 0;
+    *error = 0, paused = 0, decoding = 0;
+    memset(&mem, 0, sizeof mem);
+    chain_now = (chain_t){ .n = 0, .g = 1 }, chain_new = 0;
+    preview_gain(gain_level);
+    if (!pcm_open()) return snprintf(error, sizeof error, "Can't open the output"), 0;
+    tones = t, running = 1;
+    if (pthread_create(&out_th, 0, out_thread, 0)) return running = 0, tones = 0, preview_stop(), 0;
+    return 1;
+}
+
 int preview_start(const char *path, double start_s, double end_s) {
     if (running || !taken) return 0;
+    tones = 0;
     snprintf(song, sizeof song, "%s", path);
     song_start = start_s, song_end = end_s, *error = 0;
     ring_head = ring_len = 0, paused = 0, decoding = 1;
@@ -318,7 +336,8 @@ void preview_stop(void) {
         pthread_cond_broadcast(&room), pthread_cond_broadcast(&filled);
         pthread_mutex_unlock(&lock);
         pthread_join(out_th, 0);
-        pthread_join(dec_th, 0);
+        if (!tones) pthread_join(dec_th, 0);
+        tones = 0;
     }
     if (pcm) {
         snd_pcm_drop(pcm), snd_pcm_close(pcm), pcm = 0;

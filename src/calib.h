@@ -1,0 +1,127 @@
+/* Calibrate's parts that need no screen or sound, so the host checks drive them (PLAN.md,
+ * Calibrate): the test signals, the session's trials, and the fit of the answers to filters. */
+#ifndef CALIB_H
+#define CALIB_H
+#include "dsp.h"
+
+/* ---- The bands: third octaves from 2 to 16 kHz, matched against 1 kHz --------------------- */
+
+#define CAL_BANDS 10
+extern const double CAL_FC[CAL_BANDS];         /* exact centres, 1000 * 2^(k/3) */
+extern const char *const CAL_NAME[CAL_BANDS];  /* their nominal names, "2 kHz", "2.5 kHz" */
+#define CAL_REF_HZ 1000.0
+
+/* ---- The signals --------------------------------------------------------------------------- */
+
+#define TONE_RATE 48000
+#define BURST (TONE_RATE / 2)           /* 500 ms */
+#define RAMP (TONE_RATE / 100)          /* 10 ms raised-cosine ramps, inside the burst */
+#define GAP (TONE_RATE * 150 / 1000)    /* 150 ms */
+#define CYCLE (2 * (BURST + GAP))       /* reference, gap, test, gap */
+#define REF_DBFS -30.0                  /* the reference's RMS: modest */
+#define PEAK_MAX 0.5f                   /* every sample is held within -6 dBFS */
+#define WARBLE_DEPTH 0.05               /* a warble's sweep: +-5% of its frequency */
+#define WARBLE_HZ 5.0                   /* five sweeps a second */
+
+/* A burst of warble tone at fc: a sine whose frequency sweeps +-WARBLE_DEPTH around fc,
+ * WARBLE_HZ times a second, as audiometry's warble tones do. As clear to judge as a pure tone,
+ * yet spread over a narrow band, so one narrow peak or dip of the IEM can't decide the band
+ * alone. Unit RMS before its ramps; malloc'd, BURST samples, the same each time. */
+float *warble(double fc);
+
+/* The sound Calibrate plays, on demand, filled a block at a time on the output thread: silence
+ * until the UI asks (req raised, the rest set first), then the 1 kHz reference alone (T_REF), or
+ * a comparison (T_PAIR): what it is against (the 1 kHz reference, or a band, at the reference's
+ * level), a gap, and the test band at its level; then silence again. A new ask starts over. */
+enum { T_NONE, T_REF, T_PAIR };
+typedef struct {
+    float *ref, *test[CAL_BANDS];
+    volatile int band;        /* the test band for T_PAIR */
+    volatile int against;     /* what it is compared with: 0 the 1 kHz reference, k + 1 band k */
+    volatile float level;     /* its level, dB from the reference */
+    volatile int kind;        /* T_REF or T_PAIR, for the next ask */
+    volatile unsigned req;    /* raised by one for each ask */
+    volatile int quiet;       /* silence now, the ask dropped */
+    unsigned seen;            /* the output thread's: the ask it is on */
+    int playing, at, cur, vs; /* what it plays (T_), the frame it is at, the band, against */
+    float g;
+} tones_t;
+#define PAIR_LEN (2 * BURST + GAP)
+void tones_fill(tones_t *t, float *lr, int frames);
+
+/* ---- The session: a staircase per comparison, the comparisons interleaved, then solved ---- */
+
+/* Each band against its neighbour below (an easy judgement, a third of an octave apart), 2 kHz
+ * against 1 kHz, and 4, 8 and 16 kHz against 1 kHz too, so the chain of neighbours can't drift:
+ * calib.c solves the bands' matches from all of them together. */
+#define CAL_CMPS 13
+typedef struct {
+    int test, against;  /* bands; against -1: the 1 kHz reference */
+    double weight;      /* in the solve: a far comparison is the harder judgement */
+} cmp_t;
+extern const cmp_t CAL_CMP[CAL_CMPS];
+
+#define CAL_MIN -12.0       /* the test band's level range, dB from what it is against */
+#define CAL_MAX 12.0
+#define CAL_START 3         /* each comparison starts this far at most from 0, at random */
+#define CAL_STEP0 2.0       /* the first step; halved at each turn, down to 1 dB */
+#define CAL_STEP_MIN 1.0
+#define CAL_REVERSALS 3     /* a comparison is done after this many turns ("same" is one) */
+#define CAL_USED 2          /* its result: the mean of the last this many */
+#define CAL_TRIALS 6        /* or after this many answers (about 65 in a session) */
+
+enum { ANS_QUIETER, ANS_SAME, ANS_LOUDER };
+typedef struct {
+    double level, step, prev; /* prev: the level answered before */
+    double rev[CAL_TRIALS];   /* the turns: a "same" level, or the middle of a turn's two */
+    int nrev, trials, dir, done; /* dir: the last move, +1 up, -1 down, 0 none */
+} stair_t;
+typedef struct {
+    stair_t c[CAL_CMPS];
+    int cur, answers;
+    unsigned seed;
+} session_t;
+
+void session_init(session_t *s, unsigned seed); /* s->cur: the first comparison to ask */
+/* The answer for comparison s->cur at its level. The test goes down after louder, up after
+ * quieter; "same" records the level as a turn and tries the other side, a finer step. Moves
+ * s->cur to another comparison still going, at random. 1 when every one is done. */
+int session_answer(session_t *s, int ans);
+/* A comparison's result: the test band's level, dB, where it sounded as loud. */
+double session_diff(const session_t *s, int c);
+double session_progress(const session_t *s); /* 0 to 1 */
+/* The bands' matches against 1 kHz, from every comparison's result by weighted least squares
+ * (cmp_diffs: CAL_CMPS results). */
+void session_solve(const double *cmp_diffs, double match[CAL_BANDS]);
+
+/* ---- The result ---------------------------------------------------------------------------- */
+
+#define CAL_FILTERS 8
+#define CAL_CAP 6.0       /* the correction stays within +-6 dB */
+#define STRENGTH_STEP 10
+
+typedef struct {
+    int have;
+    char date[24];             /* "2026-12-11 21:40", local time */
+    int strength;              /* % */
+    double match[CAL_BANDS];   /* the answers: each band's match, dB */
+    double corr[CAL_BANDS];    /* the correction at each centre, at 100% (calib_fit) */
+    int nf;
+    band_t f[CAL_FILTERS];     /* the fitted filters, at 100% */
+    double err;                /* the fit's largest miss over 1.6 to 16 kHz, dB */
+} calib_t;
+
+/* From match: corr (a band that sounds too loud is cut by as much: smoothed across neighbours,
+ * boosts halved, capped at CAL_CAP), then at most CAL_FILTERS PK filters fitted to it greedily,
+ * checked against their combined response (err). */
+void calib_fit(calib_t *c);
+/* The correction curve at f, at 100%: 0 up to 1 kHz (the reference), the centres' values joined
+ * in log frequency, the last held. */
+double calib_target(const calib_t *c, double f);
+/* The filters at strength % appended to p. A filter at 0 dB adds none, unless keep (as
+ * tuning_bands' keep). */
+void calib_bands(const calib_t *c, int strength, preset_t *p, int keep);
+/* The largest difference between two calibrations' corrections, dB. */
+double calib_diff(const calib_t *a, const calib_t *b);
+
+#endif
