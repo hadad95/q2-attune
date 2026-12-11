@@ -72,7 +72,7 @@ extern const cmp_t CAL_CMP[CAL_CMPS];
 #define CAL_STEP_MIN 1.0
 #define CAL_REVERSALS 3     /* a comparison is done after this many turns ("same" is one) */
 #define CAL_USED 2          /* its result: the mean of the last this many */
-#define CAL_TRIALS 6        /* or after this many answers (about 65 in a session) */
+#define CAL_TRIALS 6        /* or after this many answers (about 48 in a session) */
 
 enum { ANS_QUIETER, ANS_SAME, ANS_LOUDER };
 typedef struct {

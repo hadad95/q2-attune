@@ -510,12 +510,28 @@ static void check_signals(void) {
     free(a), free(b), free(c);
 }
 
+/* The listener's error: each answer judged off by a random amount, a normal spread of this
+ * standard deviation, dB (0: a perfect listener). Its own generator, so a run is repeatable. */
+static double listen_sd;
+static unsigned long long listen_seed = 88172645463325252ULL;
+
+static double listen_error(void) {
+    double u[2];
+    for (int i = 0; i < 2; ++i) {
+        listen_seed ^= listen_seed << 13, listen_seed ^= listen_seed >> 7, listen_seed ^= listen_seed << 17;
+        u[i] = ((double)(listen_seed >> 11) + 0.5) / 9007199254740992.0;
+    }
+    return listen_sd * sqrt(-2 * log(u[0])) * cos(2 * M_PI * u[1]);
+}
+
 /* a listener whose band k sounds as loud as 1 kHz at m[k] dB: for a comparison, the test sounds
  * as loud as what it is against at m[test] - m[against]; "same" within 0.75 dB of that, else
- * louder above it and quieter below; bias shifts one comparison's truth (a misjudged one) */
+ * louder above it and quieter below; bias shifts one comparison's truth (a misjudged one), and
+ * listen_sd blurs every answer */
 static int listener(const session_t *s, const double *m, int odd, double bias) {
     const cmp_t *c = &CAL_CMP[s->cur];
-    double truth = m[c->test] - (c->against < 0 ? 0 : m[c->against]) + (s->cur == odd ? bias : 0);
+    double truth = m[c->test] - (c->against < 0 ? 0 : m[c->against]) + (s->cur == odd ? bias : 0) +
+                   (listen_sd ? listen_error() : 0);
     double l = s->c[s->cur].level;
     return fabs(l - truth) < 0.75 ? ANS_SAME : l > truth ? ANS_LOUDER : ANS_QUIETER;
 }
@@ -566,6 +582,23 @@ static void check_session(void) {
     for (int i = 0; i < CAL_BANDS; ++i) worst = fmax(worst, fabs(got[i] - M[i]));
     CHECK(worst < 3.5); /* less than the 4 dB, which the chain alone would carry whole */
     printf("one link 4 dB off: worst band %.1f dB off\n", worst);
+    /* a real listener: every answer off by a random amount (1.5 dB sd, as the user's two sessions
+     * suggest), over many sessions; how many answers, how close a band, how far the worst */
+    listen_sd = 1.5;
+    double se = 0, worst_sum = 0, answers = 0;
+    int runs = 300, unfinished = 0;
+    for (int r = 0; r < runs; ++r) {
+        int k = run_session(&s, 1 + (unsigned)r * 7919, M, -1, 0, got);
+        unfinished += k < 0, answers += k;
+        double w = 0;
+        for (int i = 0; i < CAL_BANDS; ++i) se += (got[i] - M[i]) * (got[i] - M[i]), w = fmax(w, fabs(got[i] - M[i]));
+        worst_sum += w;
+    }
+    listen_sd = 0;
+    double rms = sqrt(se / runs / CAL_BANDS);
+    CHECK(!unfinished && answers / runs <= 55 && rms <= 1.4 && worst_sum / runs <= 2.5);
+    printf("a listener 1.5 dB off an answer: %.0f answers, %.2f dB a band, worst band %.1f dB (%d sessions)\n",
+           answers / runs, rms, worst_sum / runs, runs);
     /* "same": the match, where it is, and that comparison is done; louder then quieter: a turn at
      * the middle of the two levels, the step halved */
     session_init(&s, 5);
