@@ -1,0 +1,96 @@
+/* Attune, a Q2 Pod card app (PLAN.md): one binary that serves the app's page ("q2-attune serve
+ * DIR", started by run) and, in later phases, the full-screen runs Q2 Pod starts for its screen
+ * rows ($Q2_URI set). This is what the parts share. */
+#ifndef ATTUNE_H
+#define ATTUNE_H
+#include "dsp.h"
+#include <stddef.h>
+
+/* VERSION is the Makefile's, from the file VERSION. */
+#define PATH_N 512
+
+/* ---- common.c ------------------------------------------------------------------------------ */
+
+/* Where things are. app_dir is the app's card folder (/mnt/mmc/.attune), from run; tmp_dir holds
+ * Q2 Pod's files (/tmp). On the host, $ATTUNE_TMP moves tmp_dir, for the checks. */
+extern char app_dir[256], tmp_dir[256];
+void paths_init(const char *dir);
+
+/* path's bytes, malloc'd and NUL-terminated, *n their count when n is given; 0 when it can't be
+ * read or is over 1 MiB. */
+char *file_get(const char *path, size_t *n);
+/* path written whole: path.new, then renamed over it, so a reader never sees half of it.
+ * sync: fsync it first, for the card. 1 when it was written. */
+int file_put(const char *path, const void *data, size_t n, int sync);
+
+/* 1 when /tmp/q2-addon.caps lists word. Firmware without the file has no words. */
+int has_cap(const char *word);
+
+long long mono_ms(void);
+
+/* ---- log.c: app_dir/attune.log, the only way to debug on a Q2 without a shell -------------- */
+
+/* A line, printf-style, with the time and pid. The file is kept under LOG_MAX: past it, it moves
+ * to attune.log.1 (one older file kept) and a new one starts. Never fails loudly. */
+#define LOG_MAX (128 * 1024)
+void logf_(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+#define LOG(...) logf_(__VA_ARGS__)
+
+/* ---- eq.c: Q2 Pod's EQ for card apps (docs/internals.md, Q2 Shelf, Card apps, EQ) ---------- */
+
+/* One request at a time: tmp_dir/q2-attune.eq, a new seq on line 1 then the body; the answer in
+ * q2-attune.eq.done, "<seq> ok" then the mode and the PEQ, or "<seq> error <why>". */
+enum { EQ_IDLE, EQ_WAITING, EQ_OK, EQ_ERROR, EQ_TIMEOUT };
+#define EQ_WAIT_MS 3000 /* Q2 Pod reads the file every 500 ms and answers within the same pass */
+
+typedef struct {
+    int state;          /* EQ_ */
+    char seq[24];       /* the request out, or answered last */
+    long long sent;     /* mono_ms when it went out */
+    char why[128];      /* EQ_ERROR's reason, as Q2 Pod gave it */
+    char mode[8];       /* EQ_OK: "peq", "3eq" or "off" */
+    char *text;         /* EQ_OK: the PEQ as preset text, malloc'd */
+} eq_t;
+
+/* Sends body ("get", "on", "off" or a preset). 0 when one is still waiting or the file can't be
+ * written. */
+int eq_send(eq_t *q, const char *body);
+/* Looks for the answer; returns q->state. A wait past EQ_WAIT_MS becomes EQ_TIMEOUT. */
+int eq_poll(eq_t *q);
+/* Parses an answer's text into q (the part of eq_poll a check can drive). 1 when it answers
+ * q->seq. */
+int eq_answer(eq_t *q, const char *done);
+
+/* The PEQ's bands in use (ON filters) and whether its preamp is Auto (no Preamp: line). */
+int peq_bands_on(const char *text);
+int peq_auto_preamp(const char *text);
+
+/* ---- store.c: Voice's sliders on the card, and the export to the card's EQ folder --------- */
+
+void voice_load(double v[SLIDERS]);            /* all 0 when there is no file */
+int voice_save(const double v[SLIDERS]);       /* 1 when written */
+int voice_flat(const double v[SLIDERS]);       /* 1 when every slider is at 0 */
+int voice_text(const double v[SLIDERS], char *out, size_t n); /* the preset's APO text */
+const char *export_name(void);                 /* "Attune - Default.txt" */
+int voice_export(const double v[SLIDERS]);     /* to <card>/EQ/export_name(); 1 when written */
+
+/* ---- voice.c: the full-screen run of the Voice row ($Q2_URI "voice") ---------------------- */
+
+int voice_main(int argc, char **argv);
+
+/* ---- serve.c ------------------------------------------------------------------------------- */
+
+#define REQ_MAX 8192    /* Q2SPOT/1: a request at most */
+#define REPLY_MAX 65536 /* a reply at most */
+#define ROWS_MAX 50
+#define TEXT_MAX 255    /* a title or subtitle at most, cut on a character boundary */
+
+/* Answers Q2SPOT/1 on tmp_dir/q2-attune.browse.sock until TERM or IDLE_MS without a request.
+ * Its exit status is the process's: 0 ends run's loop, anything else restarts it. */
+int serve_main(void);
+/* One request's reply, into out (REPLY_MAX); its length. */
+size_t serve_reply(const char *req, size_t n, char *out);
+/* The server's EQ state, which serve_reply shows (the checks set it). */
+extern eq_t serve_eq;
+
+#endif
