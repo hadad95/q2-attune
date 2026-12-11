@@ -55,25 +55,37 @@ static double power(const coeff_t *k, double w) {
     return (nr * nr + ni * ni) / (dr * dr + di * di);
 }
 
-static double preset_power(const preset_t *p, double f, double rate) {
+/* the preset's bands' coefficients at rate, worked out once for a sweep, as q2-pod's peq.c does */
+static void coeffs(const preset_t *p, double rate, coeff_t *k) {
+    for (int i = 0; i < p->n; ++i) k[i] = band_coeff(&p->b[i], rate);
+}
+
+static double power_all(const coeff_t *k, int n, double f, double rate) {
     double pw = 1, w = 2 * PI * f / rate;
-    for (int i = 0; i < p->n; ++i) {
-        coeff_t k = band_coeff(&p->b[i], rate);
-        pw *= power(&k, w);
-    }
+    for (int i = 0; i < n; ++i) pw *= power(&k[i], w);
     return pw;
 }
 
 double preset_db(const preset_t *p, double f, double rate) {
-    return 10 * log10(preset_power(p, f, rate));
+    coeff_t k[BANDS_MAX];
+    coeffs(p, rate, k);
+    return 10 * log10(power_all(k, p->n, f, rate));
+}
+
+void preset_response(const preset_t *p, double rate, const double *f, double *db, int n) {
+    coeff_t k[BANDS_MAX];
+    coeffs(p, rate, k);
+    for (int i = 0; i < n; ++i) db[i] = 10 * log10(power_all(k, p->n, f[i], rate));
 }
 
 double preset_auto_preamp(const preset_t *p, double rate) {
     double nyq = rate / 2, peak = 1;
+    coeff_t c[BANDS_MAX];
+    coeffs(p, rate, c);
     for (int k = 0; k <= 1025 + p->n; ++k) {
         double f = k < 1024 ? pow(nyq, k / 1023.0) : k == 1024 ? 0 : k == 1025 ? nyq : p->b[k - 1026].fc;
         if (f > nyq) continue;
-        double pw = preset_power(p, f, rate);
+        double pw = power_all(c, p->n, f, rate);
         if (pw > peak) peak = pw;
     }
     double db = -10 * log10(peak);

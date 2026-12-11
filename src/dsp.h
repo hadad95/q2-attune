@@ -27,6 +27,8 @@ typedef struct {
 coeff_t band_coeff(const band_t *b, double rate);
 /* The preset's response at f, dB, as the biquads at rate give it. */
 double preset_db(const preset_t *p, double f, double rate);
+/* preset_db at each of n frequencies into db, the coefficients worked out once: for a sweep. */
+void preset_response(const preset_t *p, double rate, const double *f, double *db, int n);
 /* Q2 Pod's Auto preamp for the preset at rate, dB (<= 0): minus the largest response peak over
  * its sweep (q2-pod peq_auto: 1024 log-spaced points from 1 Hz to Nyquist, and the centres),
  * never a boost, at most -60. */

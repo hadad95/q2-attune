@@ -206,16 +206,12 @@ double calib_target(const calib_t *c, double f) {
 #define FIT_RATE 48000.0
 #define FIT_TOL 0.5
 static double grid_f(int k) { return CAL_REF_HZ * pow(2, k / 12.0); }
-
-static double band_db(const band_t *b, double f) {
-    preset_t one = { 1, { *b } };
-    return preset_db(&one, f, FIT_RATE);
-}
+static double GRID_F[GRID];
 
 static void response(const calib_t *c, double *resp) {
     preset_t p = { 0 };
     calib_bands(c, 100, &p, 0);
-    for (int k = 0; k < GRID; ++k) resp[k] = preset_db(&p, grid_f(k), FIT_RATE);
+    preset_response(&p, FIT_RATE, GRID_F, resp, GRID);
 }
 
 static double r1(double v, double step) { return round(v / step) * step + 0.0; }
@@ -232,6 +228,7 @@ void calib_fit(calib_t *c) {
         if (s > 0) s /= 2;
         c->corr[i] = r1(fmax(-CAL_CAP, fmin(CAL_CAP, s)), 0.1);
     }
+    for (int k = 0; k < GRID; ++k) GRID_F[k] = grid_f(k);
     for (int k = 0; k < GRID; ++k) tgt[k] = calib_target(c, grid_f(k)), resp[k] = 0;
     c->nf = 0;
     while (c->nf < CAL_FILTERS) {
@@ -243,13 +240,14 @@ void calib_fit(calib_t *c) {
         band_t best = { F_PK, grid_f(at), miss, 1 };
         double best_e = INFINITY;
         for (unsigned q = 0; q < sizeof Q / sizeof *Q; ++q) {
-            band_t b = { F_PK, grid_f(at), miss, Q[q] };
-            double e = 0;
+            preset_t one = { 1, { { F_PK, grid_f(at), miss, Q[q] } } };
+            double e = 0, bdb[GRID];
+            preset_response(&one, FIT_RATE, GRID_F, bdb, GRID);
             for (int k = 0; k < GRID; ++k) {
-                double d = tgt[k] - resp[k] - band_db(&b, grid_f(k));
+                double d = tgt[k] - resp[k] - bdb[k];
                 e += d * d;
             }
-            if (e < best_e) best_e = e, best = b;
+            if (e < best_e) best_e = e, best = one.b[0];
         }
         c->f[c->nf++] = best;
         /* the gains settled together: each moved by the miss at its centre */

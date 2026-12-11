@@ -85,9 +85,11 @@ void curve(const preset_t *p, int grey, const double *f, const double *db, int n
     }
     pix line = grey ? DIM : ACCENT;
     int zero = db_y(0), prev = -1;
+    double fx[CX1 - CX0], rx[CX1 - CX0];
+    for (int x = CX0; x < CX1; ++x) fx[x - CX0] = 20 * pow(1000, (double)(x - CX0) / (w - 1));
+    preset_response(p, 48000, fx, rx, w);
     for (int x = CX0; x < CX1; ++x) {
-        double fx = 20 * pow(1000, (double)(x - CX0) / (w - 1));
-        int y = db_y(preset_db(p, fx, 48000));
+        int y = db_y(rx[x - CX0]);
         if (!grey) /* a faint fill from the line to 0 dB */
             for (int k = y < zero ? y : zero; k <= (y < zero ? zero : y); ++k) blend_px(x, k, ACCENT, 48);
         int a = prev < 0 ? y : prev, lo = a < y ? a : y, hi = a < y ? y : a;

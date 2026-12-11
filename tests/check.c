@@ -259,6 +259,15 @@ static void check_sliders(void) {
     /* the tilt pivots: 0 dB at 1 kHz, the ends opposite */
     CHECK(NEAR(preset_db(&p, 1000, 48000), 0, 1e-9) && preset_db(&p, 30, 48000) < -2 &&
           preset_db(&p, 15000, 48000) > 2);
+    /* a sweep, its coefficients worked out once, gives each point's response exactly */
+    {
+        double f[40], db[40];
+        int same = 1;
+        for (int i = 0; i < 40; ++i) f[i] = 20 * pow(1000, i / 39.0);
+        preset_response(&p, 48000, f, db, 40);
+        for (int i = 0; i < 40; ++i) same &= db[i] == preset_db(&p, f[i], 48000);
+        CHECK(same);
+    }
 
     for (int i = 0; i < SLIDERS; ++i) lo[i] = SLIDER[i].min, hi[i] = SLIDER[i].max;
     p.n = 0, tuning_bands(hi, &p, 0);
