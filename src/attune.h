@@ -100,7 +100,9 @@ const char *write_error(void); /* why a write failed, for a toast: the card full
 /* The active profile's calib.txt: 1 when there is a whole one, its filters fitted (calib_fit). */
 int calib_load(calib_t *c);
 int calib_load_prev(calib_t *c);               /* the one before it, calib.txt.1 */
-int calib_load_of(const char *name, calib_t *c); /* that profile's, in use or not */
+/* that profile's, in use or not: its date, strength and matches, not fitted (no filters, for
+ * a list) */
+int calib_load_of(const char *name, calib_t *c);
 /* Written; fresh: a new session's, dated now, the one before moved to calib.txt.1. */
 int calib_save(calib_t *c, int fresh);
 int calib_discard(void);                       /* calib.txt.1 back as calib.txt, or none */

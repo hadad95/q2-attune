@@ -329,7 +329,8 @@ void card_root(char *out, size_t n) {
 
 /* ---- The calibration ----------------------------------------------------------------------- */
 
-static int calib_read_at(calib_t *c, const char *path) {
+/* fit: the filters fitted too, as the preset needs; without, the date, strength and matches alone */
+static int calib_read_at(calib_t *c, const char *path, int fit) {
     char *s = file_get(path, 0);
     int bands = 0;
     memset(c, 0, sizeof *c);
@@ -354,20 +355,20 @@ static int calib_read_at(calib_t *c, const char *path) {
     c->strength = c->strength / STRENGTH_STEP * STRENGTH_STEP;
     if (bands != (1 << CAL_BANDS) - 1) return memset(c, 0, sizeof *c), 0; /* none, or not whole */
     c->have = 1;
-    calib_fit(c);
+    if (fit) calib_fit(c);
     return 1;
 }
 
 static int calib_read(calib_t *c, const char *name) {
     char path[PATH_N];
     file_path(name, path, sizeof path);
-    return calib_read_at(c, path);
+    return calib_read_at(c, path, 1);
 }
 
 int calib_load_of(const char *name, calib_t *c) {
     char path[PATH_N];
     prof_path(name, CALIB_FILE, path, sizeof path);
-    return calib_read_at(c, path);
+    return calib_read_at(c, path, 0);
 }
 
 int calib_load(calib_t *c) { return calib_read(c, CALIB_FILE); }

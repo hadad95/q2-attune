@@ -971,6 +971,10 @@ static void check_profiles(void) {
     char want[64];
     snprintf(want, sizeof want, "\tIn use \xc2\xb7 Calibrated %.10s\t---\t", c.date);
     CHECK(strstr(reply, want));
+    /* the list reads a calibration's date and matches without fitting it */
+    calib_t lc;
+    CHECK(calib_load_of("---", &lc) && lc.have && lc.nf == 0 && !strcmp(lc.date, c.date) && lc.match[6] == 4 &&
+          (calib_load(&lc), lc.nf > 0));
     /* delete: two presses; the one in use goes and another takes its place; its folder gone */
     ask("Q2SPOT/1\n10\tpdel\t---\n");
     CHECK(strstr(reply, "\tok\tPress again to delete ---\t") && profile_active(&p) && !strcmp(p.name, "---"));
