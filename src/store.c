@@ -436,11 +436,9 @@ const char *export_name(void) {
 }
 
 int profile_export(const calib_t *c, const double v[SLIDERS]) {
-    char dir[PATH_N], path[PATH_N + 64], text[4096];
-    /* the card's root is the app folder's parent: /mnt/mmc/.attune -> /mnt/mmc/EQ */
-    snprintf(dir, sizeof dir - 3, "%s", app_dir);
-    char *slash = strrchr(dir, '/');
-    strcpy(slash ? slash : dir + strlen(dir), "/EQ");
+    char dir[PATH_N + 4], path[PATH_N + 72], text[4096];
+    card_root(dir, PATH_N);
+    strcat(dir, "/EQ"); /* /mnt/mmc/EQ, where Pod's EQ page imports from */
     mkdir(dir, 0755);
     snprintf(path, sizeof path, "%s/%s", dir, export_name());
     int ok = profile_text(c, v, text, sizeof text) && file_put(path, text, strlen(text), 1);

@@ -417,42 +417,45 @@ static void pick(rep_t *r, const char *path) {
     snprintf(r->msg, sizeof r->msg, "Preview song: %.40s", name); /* already cut: the bound is gcc's */
 }
 
+static void op_menu(rep_t *r, int args, char **a) { menu(r); }
+static void op_song(rep_t *r, int args, char **a) { song_level(r, args, a); }
+static void op_pick(rep_t *r, int args, char **a) { pick(r, a[0]); }
+static void op_uncal(rep_t *r, int args, char **a) {
+    if (calib_reset()) snprintf(r->msg, sizeof r->msg, "Calibration reset. Apply to update Pod's EQ");
+    else fail(r, "error", "There's no calibration");
+}
+static void op_profiles(rep_t *r, int args, char **a) { profiles(r); }
+static void op_use(rep_t *r, int args, char **a) { use(r, a[0]); }
+static void op_pren(rep_t *r, int args, char **a) { pren(r, a[0], a[1]); }
+static void op_pdel(rep_t *r, int args, char **a) { pdel(r, a[0]); }
+static void op_about(rep_t *r, int args, char **a) { about(r); }
+static void op_apply(rep_t *r, int args, char **a) { apply(r); }
+static void op_save(rep_t *r, int args, char **a) { save(r); }
+
+/* The page's ops: their arguments, at least and at most, and whether they need Q2 Pod's caps
+ * (the page shows what's missing till then). */
+static const struct {
+    const char *op;
+    int min, max, caps;
+    void (*run)(rep_t *r, int args, char **a);
+} OPS[] = {
+    { "menu", 0, 1, 0, op_menu },         { "about", 0, 0, 0, op_about },
+    { "song", 0, 2, 1, op_song },         { "pick", 1, 1, 1, op_pick },
+    { "uncal", 0, 0, 1, op_uncal },       { "profiles", 0, 1, 1, op_profiles },
+    { "use", 1, 1, 1, op_use },           { "pnew", 0, 1, 1, pnew },
+    { "pren", 2, 2, 1, op_pren },         { "pdel", 1, 1, 1, op_pdel },
+    { "apply", 0, 0, 1, op_apply },       { "save", 0, 0, 1, op_save },
+};
+
 static void handle(rep_t *r, const char *op, int args, char **a) {
-    int ready = !missing_cap();
-    if (!strcmp(op, "menu") && args < 2)
-        menu(r);
-    else if (!strcmp(op, "song") && args <= 2 && ready)
-        song_level(r, args, a);
-    else if (!strcmp(op, "pick") && args == 1 && ready)
-        pick(r, a[0]);
-    else if (!strcmp(op, "uncal") && !args && ready) {
-        if (calib_reset()) snprintf(r->msg, sizeof r->msg, "Calibration reset. Apply to update Pod's EQ");
-        else fail(r, "error", "There's no calibration");
+    for (size_t i = 0; i < sizeof OPS / sizeof *OPS; ++i) {
+        if (strcmp(op, OPS[i].op)) continue;
+        if (args >= OPS[i].min && args <= OPS[i].max && (!OPS[i].caps || !missing_cap())) return OPS[i].run(r, args, a);
+        LOG("request: bad op \"%.40s\"", op);
+        return fail(r, "bad", "Bad request");
     }
-    else if (!strcmp(op, "profiles") && args <= 1 && ready)
-        profiles(r);
-    else if (!strcmp(op, "use") && args == 1 && ready)
-        use(r, a[0]);
-    else if (!strcmp(op, "pnew") && args <= 1 && ready)
-        pnew(r, args, a);
-    else if (!strcmp(op, "pren") && args == 2 && ready)
-        pren(r, a[0], a[1]);
-    else if (!strcmp(op, "pdel") && args == 1 && ready)
-        pdel(r, a[0]);
-    else if (!strcmp(op, "about") && !args)
-        about(r);
-    else if (!strcmp(op, "apply") && !args && ready)
-        apply(r);
-    else if (!strcmp(op, "save") && !args && ready)
-        save(r);
-    else {
-        int known = !strcmp(op, "menu") || !strcmp(op, "about") || !strcmp(op, "apply") ||
-                    !strcmp(op, "save") || !strcmp(op, "song") || !strcmp(op, "pick") || !strcmp(op, "uncal") ||
-                    !strcmp(op, "profiles") || !strcmp(op, "use") || !strcmp(op, "pnew") ||
-                    !strcmp(op, "pren") || !strcmp(op, "pdel");
-        LOG("request: %s op \"%.40s\"", known ? "bad" : "unsupported", op);
-        fail(r, known ? "bad" : "unsupported", known ? "Bad request" : "Not supported");
-    }
+    LOG("request: unsupported op \"%.40s\"", op);
+    fail(r, "unsupported", "Not supported");
 }
 
 size_t serve_reply(const char *req, size_t n, char *out) {
