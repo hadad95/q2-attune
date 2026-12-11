@@ -94,9 +94,13 @@ int session_answer(session_t *s, int ans);
 /* A comparison's result: the test band's level, dB, where it sounded as loud. */
 double session_diff(const session_t *s, int c);
 double session_progress(const session_t *s); /* 0 to 1 */
+/* The bands the listener couldn't hear, bit i for CAL_FC[i]: a comparison of one answered
+ * "quieter" every time, never turned, CAL_TRIALS steps up (12 dB) to +9 dB at least. Its result
+ * would be a boost of all the room there was. */
+unsigned session_unheard(const session_t *s);
 /* The bands' matches against 1 kHz, from every comparison's result by weighted least squares
- * (cmp_diffs: CAL_CMPS results). */
-void session_solve(const double *cmp_diffs, double match[CAL_BANDS]);
+ * (cmp_diffs: CAL_CMPS results); an unheard band's comparisons left out, its match 0. */
+void session_solve(const double *cmp_diffs, unsigned unheard, double match[CAL_BANDS]);
 
 /* ---- The result ---------------------------------------------------------------------------- */
 
@@ -109,6 +113,7 @@ typedef struct {
     char date[24];             /* "2026-12-11 21:40", local time */
     int strength;              /* % */
     double match[CAL_BANDS];   /* the answers: each band's match, dB */
+    unsigned unheard;          /* bands not heard (session_unheard): match 0, left uncorrected */
     double corr[CAL_BANDS];    /* the correction at each centre, at 100% (calib_fit) */
     int nf;
     band_t f[CAL_FILTERS];     /* the fitted filters, at 100% */

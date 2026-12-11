@@ -103,6 +103,7 @@ Comparisons (13), so that no judgement spans more than an octave except a few an
 - Each band against its neighbour below (2.5 kHz against 2 kHz, … 16 kHz against 12.5 kHz), and 2 kHz against the 1 kHz reference: easy judgements, a third of an octave apart.
 - 4, 8 and 16 kHz against 1 kHz as well, so the chain of neighbours can't drift. These count half in the solve, being harder judgements.
 - Each band's match against 1 kHz is solved from all 13 results together by weighted least squares, so one misjudged comparison is outvoted rather than carried up the chain.
+- A band the listener can't hear (common at 16 kHz, with age or with IEMs that roll off) is answered "quieter" every time: its comparison never turns and climbs 12 dB, to +9 dB or more. It's marked **not heard**, its comparisons are left out of the solve, and it stays at 0 dB, uncorrected. Otherwise it would become a boost of up to +6 dB, and the Auto preamp would turn the whole song down by as much. The result screen names it ("16 kHz not heard: left as it is"), and `calib.txt` keeps it (`unheard=16000`). A real dip of 9 dB or more at a band looks the same, and is left uncorrected too.
 
 Each trial:
 - Each comparison plays once by itself, half a second after the test starts or the last answer: what it's against at the reference level, a 150 ms gap, then the test band. Play/Pause replays it. Lights show which is sounding. Nothing plays on the first screen until asked.

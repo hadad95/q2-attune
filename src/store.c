@@ -343,6 +343,12 @@ static int calib_read_at(calib_t *c, const char *path, int fit) {
         *v++ = 0;
         if (!strcmp(line, "date")) snprintf(c->date, sizeof c->date, "%s", v);
         else if (!strcmp(line, "strength")) c->strength = atoi(v);
+        else if (!strcmp(line, "unheard"))
+            for (char *t = v; *t; t += strcspn(t, ",") + !!t[strcspn(t, ",")]) {
+                double hz = strtod(t, 0);
+                for (int i = 0; i < CAL_BANDS; ++i)
+                    if (fabs(hz - CAL_FC[i]) < CAL_FC[i] * 0.05) c->unheard |= 1u << i;
+            }
         else if (!strncmp(line, "match", 5)) {
             double hz = strtod(line + 5, 0), m = strtod(v, 0);
             for (int i = 0; i < CAL_BANDS; ++i)
@@ -386,6 +392,11 @@ int calib_save(calib_t *c, int fresh) {
     size_t n = (size_t)snprintf(text, sizeof text, "date=%s\nstrength=%d\n", c->date, c->strength);
     for (int i = 0; i < CAL_BANDS; ++i)
         n += (size_t)snprintf(text + n, sizeof text - n, "match%.0f=%g\n", round(CAL_FC[i]), c->match[i]);
+    /* the bands not heard, by their centres: "unheard=16000" */
+    for (int i = 0, first = 1; i < CAL_BANDS; ++i)
+        if (c->unheard >> i & 1)
+            n += (size_t)snprintf(text + n, sizeof text - n, "%s%.0f", first ? "unheard=" : ",", round(CAL_FC[i])), first = 0;
+    if (c->unheard) n += (size_t)snprintf(text + n, sizeof text - n, "\n");
     /* a fresh one written whole first, and only then the one before moved to .1 (for comparing
      * and Discard): a full card leaves the calibration in use as it was */
     int ok = fresh ? file_put(next, text, n, 1) && (rename(path, old), !rename(next, path))

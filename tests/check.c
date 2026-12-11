@@ -562,7 +562,7 @@ static int run_session(session_t *s, unsigned seed, const double *m, int odd, do
     session_init(s, seed);
     while (!done && n < 600) done = session_answer(s, listener(s, m, odd, bias)), ++n;
     for (int c = 0; c < CAL_CMPS; ++c) d[c] = session_diff(s, c);
-    session_solve(d, got);
+    session_solve(d, 0, got);
     return done ? n : -1;
 }
 
@@ -582,7 +582,7 @@ static void check_session(void) {
     /* the solve: exact differences give the matches back */
     double d[CAL_CMPS];
     for (int c = 0; c < CAL_CMPS; ++c) d[c] = M[CAL_CMP[c].test] - (CAL_CMP[c].against < 0 ? 0 : M[CAL_CMP[c].against]);
-    session_solve(d, got);
+    session_solve(d, 0, got);
     for (int i = 0; i < CAL_BANDS; ++i) CHECK_QUIET(NEAR(got[i], M[i], 1e-9));
     /* a whole session by a listener who says "same" within 0.75 dB: each comparison as close as
      * that, each band within twice it (the chain's small misses add, the anchors bound them) */
@@ -606,19 +606,45 @@ static void check_session(void) {
      * suggest), over many sessions; how many answers, how close a band, how far the worst */
     listen_sd = 1.5;
     double se = 0, worst_sum = 0, answers = 0;
-    int runs = 300, unfinished = 0;
+    int runs = 300, unfinished = 0, misheard = 0; /* misheard: a band heard marked unheard */
     for (int r = 0; r < runs; ++r) {
         int k = run_session(&s, 1 + (unsigned)r * 7919, M, -1, 0, got);
-        unfinished += k < 0, answers += k;
+        unfinished += k < 0, answers += k, misheard += session_unheard(&s) != 0;
         double w = 0;
         for (int i = 0; i < CAL_BANDS; ++i) se += (got[i] - M[i]) * (got[i] - M[i]), w = fmax(w, fabs(got[i] - M[i]));
         worst_sum += w;
     }
     listen_sd = 0;
     double rms = sqrt(se / runs / CAL_BANDS);
-    CHECK(!unfinished && answers / runs <= 55 && rms <= 1.4 && worst_sum / runs <= 2.5);
+    CHECK(!unfinished && !misheard && answers / runs <= 55 && rms <= 1.4 && worst_sum / runs <= 2.5);
     printf("a listener 1.5 dB off an answer: %.0f answers, %.2f dB a band, worst band %.1f dB (%d sessions)\n",
            answers / runs, rms, worst_sum / runs, runs);
+    /* a band the listener can't hear: its comparisons "quieter" every time, never turned; it's
+     * marked, left at 0 and out of the solve, and the rest come out as before */
+    for (int gone = 9; gone >= 1; gone -= 8) { /* 16 kHz, the chain's end; 2.5 kHz, a link in it */
+        int k = 0, done = 0;
+        session_init(&s, 77);
+        while (!done && k++ < 600)
+            done = session_answer(&s, CAL_CMP[s.cur].test == gone ? ANS_QUIETER : listener(&s, M, -1, 0));
+        for (int c = 0; c < CAL_CMPS; ++c) d[c] = session_diff(&s, c);
+        unsigned u = session_unheard(&s);
+        session_solve(d, u, got);
+        worst = 0;
+        for (int i = 0; i < CAL_BANDS; ++i)
+            if (i != gone) worst = fmax(worst, fabs(got[i] - M[i]));
+        CHECK(done && u == 1u << gone && got[gone] == 0 && worst <= 1.5);
+        /* without: far above its truth, a boost of the room there was */
+        session_solve(d, 0, got);
+        CHECK(got[gone] > M[gone] + 4);
+    }
+    /* the fit leaves it at 0 and its neighbours unpulled; saved and read back */
+    {
+        calib_t a = { .have = 1, .strength = 100, .unheard = 1u << 9 }, b = { .have = 1, .strength = 100 };
+        memcpy(a.match, M, sizeof M), a.match[9] = 0;
+        memcpy(b.match, M, sizeof M), b.match[9] = M[8]; /* as if 16 kHz matched 12.5 kHz */
+        calib_fit(&a), calib_fit(&b);
+        CHECK(a.corr[9] == 0 && NEAR(a.corr[8], b.corr[8], 1e-9));
+    }
     /* "same": the match, where it is, and that comparison is done; louder then quieter: a turn at
      * the middle of the two levels, the step halved */
     session_init(&s, 5);
@@ -982,6 +1008,12 @@ static void check_profiles(void) {
     char want[64];
     snprintf(want, sizeof want, "\tIn use \xc2\xb7 Calibrated %.10s\t---\t", c.date);
     CHECK(strstr(reply, want));
+    /* the bands not heard are kept with it */
+    c.unheard = 1u << 9 | 1u << 8;
+    calib_t uh;
+    CHECK(calib_save(&c, 0) && calib_load(&uh) && uh.unheard == c.unheard && uh.corr[9] == 0 && uh.corr[8] == 0);
+    c.unheard = 0;
+    CHECK(calib_save(&c, 0) && calib_load(&uh) && !uh.unheard);
     /* the list reads a calibration's date and matches without fitting it */
     calib_t lc;
     CHECK(calib_load_of("---", &lc) && lc.have && lc.nf == 0 && !strcmp(lc.date, c.date) && lc.match[6] == 4 &&

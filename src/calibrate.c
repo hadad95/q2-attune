@@ -169,7 +169,10 @@ static void finish(void) {
         LOG("calibrate: %s against %s: %d answers, turned at%s: %g dB", CAL_NAME[CAL_CMP[c].test],
             CAL_CMP[c].against < 0 ? "1 kHz" : CAL_NAME[CAL_CMP[c].against], b->trials, n ? rev : " none", d[c]);
     }
-    session_solve(d, cs.res.match);
+    cs.res.unheard = session_unheard(&cs.s);
+    session_solve(d, cs.res.unheard, cs.res.match);
+    for (int i = 0; i < CAL_BANDS; ++i)
+        if (cs.res.unheard >> i & 1) LOG("calibrate: %s not heard: left as it is", CAL_NAME[i]);
     char line[200];
     size_t n = 0;
     for (int i = 0; i < CAL_BANDS; ++i) {
@@ -261,8 +264,17 @@ static void draw_result(void) {
     char sub[96], val[16];
     preset_t p = { 0 };
     double f[CAL_BANDS], db[CAL_BANDS];
-    if (cs.have_prev) snprintf(sub, sizeof sub, "Within %.1f dB of the calibration before", calib_diff(&cs.res, &cs.prev));
-    else snprintf(sub, sizeof sub, "Your first calibration");
+    if (cs.res.unheard) { /* "16 kHz not heard: left as it is"; with more, their names */
+        size_t n = 0;
+        for (int i = 0; i < CAL_BANDS; ++i)
+            if (cs.res.unheard >> i & 1)
+                n += (size_t)snprintf(sub + n, sizeof sub - n, "%s%.*s", n ? ", " : "",
+                                      (int)strcspn(CAL_NAME[i], " "), CAL_NAME[i]);
+        snprintf(sub + n, sizeof sub - n, " kHz not heard: left as it is");
+    } else if (cs.have_prev)
+        snprintf(sub, sizeof sub, "Within %.1f dB of the calibration before", calib_diff(&cs.res, &cs.prev));
+    else
+        snprintf(sub, sizeof sub, "Your first calibration");
     header("Calibrated", sub, 0);
     calib_bands(&cs.res, cs.res.strength, &p, 0);
     for (int i = 0; i < CAL_BANDS; ++i) f[i] = CAL_FC[i], db[i] = cs.res.corr[i] * cs.res.strength / 100;

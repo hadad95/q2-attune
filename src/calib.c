@@ -157,15 +157,29 @@ double session_progress(const session_t *s) {
     return p / CAL_CMPS;
 }
 
-void session_solve(const double *d, double m[CAL_BANDS]) {
+unsigned session_unheard(const session_t *s) {
+    unsigned u = 0;
+    for (int c = 0; c < CAL_CMPS; ++c)
+        if (s->c[c].done && !s->c[c].nrev && s->c[c].dir > 0) u |= 1u << CAL_CMP[c].test;
+    return u;
+}
+
+void session_solve(const double *d, unsigned unheard, double m[CAL_BANDS]) {
     /* each comparison says m[test] - m[against] = d (m of 1 kHz is 0): the normal equations
      * A'WA m = A'W d, solved by Gaussian elimination with partial pivoting */
     double a[CAL_BANDS][CAL_BANDS + 1] = { { 0 } };
     for (int c = 0; c < CAL_CMPS; ++c) {
         int t = CAL_CMP[c].test, v = CAL_CMP[c].against;
         double w = CAL_CMP[c].weight;
+        if (unheard >> t & 1 || (v >= 0 && unheard >> v & 1)) continue;
         a[t][t] += w, a[t][CAL_BANDS] += w * d[c];
         if (v >= 0) a[v][v] += w, a[t][v] -= w, a[v][t] -= w, a[v][CAL_BANDS] -= w * d[c];
+    }
+    for (int k = 0; k < CAL_BANDS && unheard; ++k) {
+        if (unheard >> k & 1) a[k][k] = 1, a[k][CAL_BANDS] = 0; /* left at 0, tied to nothing */
+        /* a band cut off from 1 kHz by an unheard one (a link of the chain gone, no anchor its
+         * side) is held near 0 rather than left free */
+        else a[k][k] += 1e-6;
     }
     for (int k = 0; k < CAL_BANDS; ++k) {
         int piv = k;
@@ -221,10 +235,14 @@ void calib_fit(calib_t *c) {
     double tgt[GRID], resp[GRID];
     /* the correction: smoothed (1 2 1 across neighbours), boosts halved, capped */
     for (int i = 0; i < CAL_BANDS; ++i) {
+        /* an unheard band stays at 0, and its 0 doesn't pull on its neighbours */
+        if (c->unheard >> i & 1) { c->corr[i] = 0; continue; }
         double m = c->match[i], s;
-        if (i == 0) s = (2 * m + c->match[1]) / 3;
-        else if (i == CAL_BANDS - 1) s = (2 * m + c->match[i - 1]) / 3;
-        else s = (c->match[i - 1] + 2 * m + c->match[i + 1]) / 4;
+        double lo = i && !(c->unheard >> (i - 1) & 1) ? c->match[i - 1] : m;
+        double hi = i < CAL_BANDS - 1 && !(c->unheard >> (i + 1) & 1) ? c->match[i + 1] : m;
+        if (i == 0) s = (2 * m + hi) / 3;
+        else if (i == CAL_BANDS - 1) s = (2 * m + lo) / 3;
+        else s = (lo + 2 * m + hi) / 4;
         if (s > 0) s /= 2;
         c->corr[i] = r1(fmax(-CAL_CAP, fmin(CAL_CAP, s)), 0.1);
     }
