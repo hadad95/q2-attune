@@ -1,9 +1,11 @@
 /* Paths, whole files, Q2 Pod's capability words and the clock. Adapted from q2-videos' common.c. */
 #include "attune.h"
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -72,4 +74,31 @@ long long mono_ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return t.tv_sec * 1000ll + t.tv_nsec / 1000000;
+}
+
+/* The lock on tmp_dir/q2-attune.screen that a full-screen run holds while it is up, so the server
+ * knows the page is silent for a reason. Kept until the process ends, and the kernel drops it then. */
+static int run_fd = -1;
+
+void run_hold(void) {
+    char path[PATH_N];
+    int got = 0;
+    if (run_fd >= 0) close(run_fd), run_fd = -1;
+    snprintf(path, sizeof path, "%s/q2-attune.screen", tmp_dir);
+    run_fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0666);
+    for (int i = 0; run_fd >= 0 && !got && i < 20; ++i) {
+        got = !flock(run_fd, LOCK_EX | LOCK_NB);
+        if (!got) usleep(10000); /* run_held's shared lock lasts a moment */
+    }
+    if (!got) LOG("run: can't hold %s: the server may end during the run", path);
+}
+
+int run_held(void) {
+    char path[PATH_N];
+    snprintf(path, sizeof path, "%s/q2-attune.screen", tmp_dir);
+    int fd = open(path, O_RDWR | O_CLOEXEC);
+    if (fd < 0) return 0;
+    int held = flock(fd, LOCK_SH | LOCK_NB) && errno == EWOULDBLOCK;
+    close(fd);
+    return held;
 }

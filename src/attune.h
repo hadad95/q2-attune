@@ -29,6 +29,12 @@ int has_cap(const char *word);
 
 long long mono_ms(void);
 
+/* A full-screen run (Tuning, Calibrate) calls run_hold once it is up: it holds a lock on
+ * tmp_dir/q2-attune.screen until it ends. run_held says whether one does, so the server does not
+ * end itself while the page is silent. */
+void run_hold(void);
+int run_held(void);
+
 /* ---- log.c: app_dir/attune.log, the only way to debug on a Q2 without a shell -------------- */
 
 /* A line, printf-style, with the time and pid. The file is kept under LOG_MAX: past it, it moves
@@ -150,7 +156,8 @@ int calibrate_main(int argc, char **argv);
 #define ROWS_MAX 50
 #define TEXT_MAX 255    /* a title or subtitle at most, cut on a character boundary */
 
-/* Answers Q2SPOT/1 on tmp_dir/q2-attune.browse.sock until TERM or IDLE_MS without a request.
+/* Answers Q2SPOT/1 on tmp_dir/q2-attune.browse.sock until TERM, or IDLE_MS without a request
+ * while no full-screen run holds its lock (run_hold).
  * Its exit status is the process's: 0 ends run's loop, anything else restarts it. */
 int serve_main(void);
 /* One request's reply, into out (REPLY_MAX); its length. */

@@ -4,8 +4,9 @@
 # the card: the binary and this launcher are copied there first and the card's copy of this
 # script is left at once (exec), so nothing keeps the card busy and USB storage can always take
 # it. The loop restarts the server after a failure, waiting 5 s and doubling to a minute; an exit
-# of 0 (the server's own, after ten idle minutes, or a TERM) ends it. Q2 Pod stops it with a TERM
-# to the loop's pid in /tmp/q2-attune. Adapted from q2-videos' run (GPL-3.0).
+# of 0 (the server's own, after ten idle minutes with no full-screen run up, or a TERM) ends it.
+# Q2 Pod stops it with a TERM to the loop's pid in /tmp/q2-attune. Adapted from q2-videos' run
+# (GPL-3.0).
 pid=/tmp/q2-attune
 if [ "$1" != --loop ]; then
     [ -f $pid ] && kill -0 "$(cat $pid)" 2>/dev/null && exit 0

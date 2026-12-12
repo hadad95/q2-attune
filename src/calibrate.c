@@ -437,6 +437,7 @@ int calibrate_main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     (void)argc, (void)argv;
     LOG("calibrate: start");
+    run_hold(); /* the server keeps going while the page is silent */
     memset(&cs, 0, sizeof cs);
     cs.volume = cs.volume0 = -1, tones.band = -1;
     if (!screen_open()) return 1;

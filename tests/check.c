@@ -185,6 +185,26 @@ static void check_socket(void) {
     CHECK(WIFEXITED(status) && !WEXITSTATUS(status) && access(a.sun_path, F_OK));
 }
 
+/* the server ends itself once idle, but not while a full-screen run holds its lock */
+static void check_idle(void) {
+    setenv("ATTUNE_IDLE_MS", "600", 1);
+    pid_t run = fork(); /* a run holds the lock; the parent must not, or the children inherit it */
+    if (!run) run_hold(), pause(), _exit(0);
+    for (int i = 0; i < 100 && !run_held(); ++i) usleep(20000);
+    CHECK(run_held());
+    pid_t pid = fork();
+    if (!pid) _exit(serve_main());
+    usleep(1800000); /* three idle periods */
+    int status = 0, r = waitpid(pid, &status, WNOHANG);
+    CHECK(r == 0);
+    kill(run, SIGKILL), waitpid(run, &status, 0);
+    CHECK(!run_held());
+    for (int i = 0; i < 150 && !(r = waitpid(pid, &status, WNOHANG)); ++i) usleep(20000);
+    CHECK(r == pid && WIFEXITED(status) && !WEXITSTATUS(status));
+    if (!r) kill(pid, SIGKILL), waitpid(pid, &status, 0);
+    setenv("ATTUNE_IDLE_MS", "1500", 1);
+}
+
 
 /* ---- Phase 2: the filters, the sliders, the preset text, the store, the handover ---------- */
 
@@ -1256,6 +1276,7 @@ int main(void) {
     check_answers();
     check_log();
     check_socket();
+    check_idle();
     check_biquads();
     check_sliders();
     check_chain();

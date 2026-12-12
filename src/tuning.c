@@ -270,6 +270,7 @@ int tuning_main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     LOG("tuning: start, %d argument%s%s%s", argc - 1, argc == 2 ? "" : "s", argc > 1 ? ": " : "",
         argc > 1 ? argv[1] : "");
+    run_hold(); /* the server keeps going while the page is silent */
     memset(&vs, 0, sizeof vs);
     vs.volume = -1;
     tuning_load(vs.v);

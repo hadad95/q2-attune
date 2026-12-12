@@ -16,7 +16,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-#define IDLE_MS 600000 /* no request this long: the server ends itself, and its loop with it */
+#define IDLE_MS 600000 /* no request this long, and no full-screen run up: the server ends itself */
 #define REQ_MS 2000    /* a request is read, and its reply taken, within this */
 #define HEAD_MAX 128   /* a reply's first two lines at most */
 #define EQ_FRESH_MS 5000 /* Pod's EQ shown from an answer this old at most; else asked again */
@@ -539,11 +539,14 @@ int serve_main(void) {
     free(caps);
     if (!missing_cap()) eq_send(&serve_eq, "get"); /* the page's first ask has it ready */
 
-    for (long long last = mono_ms(); !quit && mono_ms() - last < idle;) {
+    for (long long last = mono_ms(); !quit;) {
         struct pollfd p = { listener, POLLIN, 0 };
         int fd;
         if (poll(&p, 1, 250) > 0 && (fd = accept(listener, 0, 0)) >= 0) answer(fd), last = mono_ms();
         eq_poll(&serve_eq);
+        if (mono_ms() - last < idle) continue;
+        if (!run_held()) break;
+        last = mono_ms(); /* a full-screen run is up: its page is silent, not gone */
     }
     LOG("serve: %s", quit ? "stopped" : "idle, ending");
     close(listener);
