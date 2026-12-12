@@ -836,11 +836,38 @@ static void check_calib_store(void) {
     unlink(inside), rmdir(next);
     CHECK(!strcmp(write_error(), "Couldn't write to the card")); /* this disk isn't full */
     /* discard: the one before back */
-    CHECK(calib_discard() && calib_load(&d) && d.match[2] == -6 && !calib_load_prev(&e));
+    CHECK(calib_discard(&d) && calib_load(&d) && d.match[2] == -6 && !calib_load_prev(&e));
     /* not whole, or strength out of range */
     snprintf(path, sizeof path, "%s/profiles/Default/calib.txt", app);
     CHECK(file_put(path, "strength=55\nmatch2000=1\n", 24, 0) && !calib_load(&d));
-    CHECK(calib_discard() && !calib_load(&d)); /* none before it: none at all */
+    CHECK(calib_discard(&c) && !calib_load(&d)); /* none before it: none at all */
+    /* a new one the card won't take, with one in use and one before it on the card: Discard touches
+     * no file; once writing works, a save keeps the one in use as calib.txt.1, and Discard brings it back */
+    char cur[PATH_N + 32], prev[PATH_N + 40], blocker[PATH_N + 48], inner[PATH_N + 56];
+    snprintf(cur, sizeof cur, "%s/profiles/Default/calib.txt", app);
+    snprintf(prev, sizeof prev, "%s/profiles/Default/calib.txt.1", app);
+    calib_t first = { 0 }, second = { 0 }, nw = { 0 };
+    memcpy(first.match, M, sizeof M), first.have = 1, first.strength = 50;
+    memcpy(second.match, M, sizeof M), second.match[2] = -4, second.have = 1, second.strength = 50;
+    CHECK(calib_save(&first, 1) && calib_save(&second, 1));
+    snprintf(blocker, sizeof blocker, "%s.next", cur), mkdir(blocker, 0755);
+    snprintf(inner, sizeof inner, "%s/x", blocker), file_put(inner, "x", 1, 0);
+    size_t n1, n2, m1, m2;
+    char *in0 = file_get(cur, &n1), *before0 = file_get(prev, &n2);
+    memcpy(nw.match, M, sizeof M), nw.match[2] = 5, nw.have = 1, nw.strength = 50;
+    CHECK(!calib_save(&nw, 1) && !nw.saved && calib_discard(&nw));
+    char *in1 = file_get(cur, &m1), *before1 = file_get(prev, &m2);
+    CHECK(in0 && before0 && in1 && before1 && m1 == n1 && m2 == n2 &&
+          !memcmp(in1, in0, n1) && !memcmp(before1, before0, n2));
+    free(in0), free(before0), free(in1), free(before1);
+    /* writing works again: the new one at another strength is saved, the one in use moves to .1 */
+    unlink(inner), rmdir(blocker);
+    nw.strength = 30;
+    CHECK(calib_save(&nw, 0) && nw.saved && calib_load(&d) && d.strength == 30 && d.match[2] == 5);
+    CHECK(calib_load_prev(&e) && e.match[2] == -4);
+    /* Discard: the one in use back, and calib.txt.1 gone */
+    CHECK(calib_discard(&nw) && calib_load(&d) && d.strength == 50 && d.match[2] == -4 && !calib_load_prev(&e));
+    unlink(cur), unlink(prev);
     /* the page: the Calibrate row says the date and strength; Apply sends both */
     memcpy(c.match, M, sizeof M), c.strength = 50;
     calib_save(&c, 1);

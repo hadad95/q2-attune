@@ -389,7 +389,7 @@ static int calib_read_at(calib_t *c, const char *path, int fit) {
     if (c->strength < 0 || c->strength > 100) c->strength = 50;
     c->strength = c->strength / STRENGTH_STEP * STRENGTH_STEP;
     if (bands != (1 << CAL_BANDS) - 1) return memset(c, 0, sizeof *c), 0; /* none, or not whole */
-    c->have = 1;
+    c->have = c->saved = 1;
     if (fit) calib_fit(c);
     return 1;
 }
@@ -414,7 +414,7 @@ int calib_save(calib_t *c, int fresh) {
     file_path(CALIB_FILE, path, sizeof path);
     snprintf(old, sizeof old, "%s.1", path);
     snprintf(next, sizeof next, "%s.next", path);
-    if (fresh) {
+    if (fresh || !c->date[0]) {
         time_t now = time(0);
         strftime(c->date, sizeof c->date, "%Y-%m-%d %H:%M", localtime(&now));
     }
@@ -427,12 +427,14 @@ int calib_save(calib_t *c, int fresh) {
             n += (size_t)snprintf(text + n, sizeof text - n, "%s%.0f", first ? "unheard=" : ",", round(CAL_FC[i])), first = 0;
     if (c->unheard) n += (size_t)snprintf(text + n, sizeof text - n, "\n");
     /* a fresh one written whole first, and only then the one before moved to .1 (for comparing
-     * and Discard): a full card leaves the calibration in use as it was */
-    int ok = fresh ? file_put(next, text, n, 1) && (rename(path, old), !rename(next, path))
-                   : file_put(path, text, n, 1);
+     * and Discard): a full card leaves the calibration in use as it was. One not on the card yet
+     * is a fresh one too, so the one in use is kept as .1 */
+    int ok = fresh || !c->saved ? file_put(next, text, n, 1) && (rename(path, old), !rename(next, path))
+                                : file_put(path, text, n, 1);
     if (!ok) unlink(next);
     if (!ok) LOG("store: can't write %s", path);
     c->have = ok || c->have;
+    if (ok) c->saved = 1;
     return ok;
 }
 
@@ -445,8 +447,12 @@ int calib_reset(void) {
     return ok;
 }
 
-int calib_discard(void) {
+int calib_discard(const calib_t *c) {
     char path[PATH_N], old[PATH_N + 4];
+    if (!c->saved) { /* never on the card: calib.txt is the one in use, so nothing to bring back */
+        LOG("store: calibration discarded, it was never saved");
+        return 1;
+    }
     file_path(CALIB_FILE, path, sizeof path);
     snprintf(old, sizeof old, "%s.1", path);
     int ok = !rename(old, path) || !unlink(path);

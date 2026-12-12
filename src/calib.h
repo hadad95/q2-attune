@@ -123,6 +123,7 @@ typedef struct {
     int nf;
     band_t f[CAL_FILTERS];     /* the fitted filters, at 100% */
     double err;                /* the fit's largest miss over 1.6 to 16 kHz, dB */
+    int saved;                 /* it is on the card: calib.txt is this one */
 } calib_t;
 
 /* From match: corr (a band that sounds too loud is cut by as much: smoothed across neighbours,

@@ -133,9 +133,11 @@ int calib_load_prev(calib_t *c);               /* the one before it, calib.txt.1
 /* that profile's, in use or not: its date, strength and matches, not fitted (no filters, for
  * a list) */
 int calib_load_of(const char *name, calib_t *c);
-/* Written; fresh: a new session's, dated now, the one before moved to calib.txt.1. */
+/* Written. fresh: a new session's, dated now, the one before moved to calib.txt.1; so is one not
+ * on the card yet (c->saved 0), which keeps the one in use as calib.txt.1. c->saved is 1 once written. */
 int calib_save(calib_t *c, int fresh);
-int calib_discard(void);                       /* calib.txt.1 back as calib.txt, or none */
+/* calib.txt.1 back as calib.txt, or none. A calibration never saved (c->saved 0) touches no file. */
+int calib_discard(const calib_t *c);
 int calib_reset(void);                         /* none from now: calib.txt moved to calib.txt.1 */
 /* The preset: the calibration at its strength (c may be 0), then Tuning's sliders. keep as
  * tuning_bands'. */

@@ -43,6 +43,8 @@ static void on_term(int sig) {
 static tones_t tones;
 static struct {
     int st, dirty, sel, taken, volume, sounding, strength_changed;
+    int discarded, warned; /* discarded: Discard took it, never saved again; warned: Done or Return said
+                            * it isn't saved, the next press tries again and leaves */
     int volume0; /* the Q2's volume when the sound was taken, -1 unknown: put back at the end */
     session_t s;
     int heard;             /* the pair has played to its end since the band was set */
@@ -61,6 +63,11 @@ static struct {
 static void toast(const char *msg) {
     snprintf(cs.toast, sizeof cs.toast, "%s", msg);
     cs.toast_until = mono_ms() + TOAST_MS + 50 * (strlen(msg) > 40 ? (long long)strlen(msg) - 40 : 0), cs.dirty = 1;
+}
+
+/* why the calibration isn't on the card: the card is full, or it couldn't be written */
+static const char *unsaved_msg(void) {
+    return card_full() ? "Not saved: the card is full" : "Not saved: couldn't write to the card";
 }
 
 /* ---- The sound ----------------------------------------------------------------------------- */
@@ -172,7 +179,7 @@ static void finish(void) {
     LOG("calibrate: %d answers; correction%s; %d filters, largest miss %.2f dB", cs.s.answers, line, cs.res.nf,
         cs.res.err);
     if (cs.have_prev) LOG("calibrate: within %.1f dB of the one before", calib_diff(&cs.res, &cs.prev));
-    if (!calib_save(&cs.res, 1)) toast(card_full() ? "Not saved: the card is full" : "Not saved: couldn't write to the card");
+    if (!calib_save(&cs.res, 1)) toast(unsaved_msg());
     cs.st = ST_RESULT, cs.sel = R_STRENGTH, cs.taken = 0, cs.dirty = 1;
 }
 
@@ -275,7 +282,8 @@ static void draw_result(void) {
     list_row(ROW_Y + R_DISCARD * ROW_H, cs.sel == R_DISCARD, 0, "Discard this calibration", 0, 0);
     static const char *const SAVED[] = { "Saved, but not on Pod's EQ yet.", "Apply puts it there, with your Tuning sliders." };
     static const char *const ON[] = { "On Pod's EQ now,", "with your Tuning sliders." };
-    para(ROW_Y + RESULT * ROW_H + 8, cs.applied ? ON : SAVED, 2, 15, HINT);
+    const char *const UNSAVED[] = { unsaved_msg(), "Done tries again." };
+    para(ROW_Y + RESULT * ROW_H + 8, cs.applied ? ON : cs.res.saved ? SAVED : UNSAVED, 2, 15, HINT);
     footer(cs.taken ? "Wheel: adjust \xc2\xb7 Centre: done" : "Centre: choose \xc2\xb7 Return: done");
 }
 
@@ -306,8 +314,23 @@ static void volume_step(int d) {
     cs.volume_until = mono_ms() + VOLUME_MS, cs.dirty = 1; /* the box at once; its level as Pod answers */
 }
 
+/* The calibration at its strength when that changed, or when it isn't on the card yet (a fresh save
+ * retried); never one Discard took. */
 static void strength_save(void) {
-    if (cs.strength_changed && calib_save(&cs.res, 0)) cs.strength_changed = 0;
+    if (cs.discarded || !(cs.strength_changed || !cs.res.saved)) return;
+    if (calib_save(&cs.res, 0)) cs.strength_changed = 0, cs.dirty = 1;
+}
+
+/* Done or Return on the result: a calibration not on the card is said first; the next press tries
+ * again, then leaves whatever the outcome */
+static void leave_result(void) {
+    strength_save();
+    if (cs.res.saved || cs.warned) quit = 1;
+    else {
+        char t[160];
+        snprintf(t, sizeof t, "%s\nPress again to leave without it", unsaved_msg());
+        toast(t), cs.warned = 1;
+    }
 }
 
 /* Apply: the calibration at its strength, then the profile's Tuning sliders, as the page's
@@ -371,9 +394,9 @@ static void centre(void) {
         } else if (cs.sel == R_APPLY)
             apply();
         else if (cs.sel == R_DONE)
-            strength_save(), quit = 1;
+            leave_result();
         else
-            calib_discard(), quit = 1;
+            calib_discard(&cs.res), cs.discarded = 1, quit = 1;
         break;
     }
     cs.dirty = 1;
@@ -385,7 +408,7 @@ static void back(void) {
     case ST_MENU: cs.st = ST_TEST; break;
     case ST_RESULT:
         if (cs.taken) cs.taken = 0, strength_save();
-        else strength_save(), quit = 1;
+        else leave_result();
         break;
     default: quit = 1;
     }
