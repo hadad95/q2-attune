@@ -343,17 +343,44 @@ void card_root(char *out, size_t n) {
 
 /* ---- Pod's PEQ before Attune's -------------------------------------------------------------- */
 
-#define APPLIED_FILE "applied.txt"   /* in app_dir: the PEQ Attune's last Apply left */
+#define APPLIED_FILE "applied.txt"   /* in app_dir: the EQs Attune's Applies left, newest first */
+#define APPLIED_MAX (64 * 1024)      /* applied.txt's size: older entries are dropped past it */
 #define BACKUP_FILE "before_attune.txt" /* in the card's EQ folder, for Pod's EQ page to import */
+
+/* applied.txt's entries, each an EQ with its lines and the '\n' of its last, an empty line between
+ * two. Gives the next entry from *p (moving *p past it) and its length in *n; 0 at the end. */
+static const char *applied_next(const char **p, size_t *n) {
+    const char *s = *p, *e;
+    while (*s == '\n') ++s;
+    if (!*s) {
+        *p = s;
+        return 0;
+    }
+    e = strstr(s, "\n\n");
+    *n = e ? (size_t)(e - s) + 1 : strlen(s);
+    *p = s + *n;
+    return s;
+}
+
+/* 1 when the entry e (n bytes) is the EQ peq, both without the '\n' they end with */
+static int same_eq(const char *e, size_t n, const char *peq) {
+    size_t pl = strlen(peq);
+    if (pl && peq[pl - 1] == '\n') --pl;
+    if (n && e[n - 1] == '\n') --n;
+    return n == pl && !memcmp(e, peq, n);
+}
 
 int peq_backup(const char *peq, int *saved) {
     char path[PATH_N + 32], dir[PATH_N + 4];
     *saved = 0;
     if (!strstr(peq, "Filter")) return 1; /* nothing to keep */
     snprintf(path, sizeof path, "%s/" APPLIED_FILE, app_dir);
-    char *last = file_get(path, 0);
-    int ours = last && !strcmp(last, peq);
-    free(last);
+    char *applied = file_get(path, 0);
+    const char *p = applied, *e;
+    size_t n;
+    int ours = 0;
+    while (applied && !ours && (e = applied_next(&p, &n))) ours = same_eq(e, n, peq);
+    free(applied);
     if (ours) return 1;
     card_root(dir, PATH_N);
     strcat(dir, "/EQ");
@@ -364,10 +391,33 @@ int peq_backup(const char *peq, int *saved) {
     return *saved = ok;
 }
 
+/* Records peq first in applied.txt, then the earlier entries (not peq's own) while they fit in
+ * APPLIED_MAX: an entry is kept whole or dropped, from the oldest end. */
 void peq_applied(const char *peq) {
-    char path[PATH_N];
+    char path[PATH_N], *old, *text;
+    size_t pl = strlen(peq), n, el, cap = pl + 2 > APPLIED_MAX ? pl + 2 : APPLIED_MAX;
+    int nl = pl && peq[pl - 1] == '\n';
+    const char *p, *e;
     snprintf(path, sizeof path, "%s/" APPLIED_FILE, app_dir);
-    if (!file_put(path, peq, strlen(peq), 1)) LOG("store: can't write %s", path);
+    text = malloc(cap);
+    if (!text) { /* no memory: peq alone */
+        if (!file_put(path, peq, pl, 1)) LOG("store: can't write %s", path);
+        return;
+    }
+    memcpy(text, peq, pl), n = pl;
+    if (!nl) text[n++] = '\n';
+    old = file_get(path, 0), p = old;
+    while (old && (e = applied_next(&p, &el))) {
+        size_t cost = el + (e[el - 1] != '\n') + 1; /* with the empty line before it */
+        if (same_eq(e, el, peq)) continue;
+        if (n + cost > APPLIED_MAX) break;
+        text[n++] = '\n';
+        memcpy(text + n, e, el), n += el;
+        if (e[el - 1] != '\n') text[n++] = '\n';
+    }
+    free(old);
+    if (!file_put(path, text, n, 1)) LOG("store: can't write %s", path);
+    free(text);
 }
 
 /* ---- The calibration ----------------------------------------------------------------------- */

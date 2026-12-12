@@ -105,7 +105,7 @@ In `/mnt/mmc/.attune/`:
 | `profiles/<name>/calib.txt.1` | The calibration before it |
 | `profile.txt` | Which profile is in use |
 | `preview.txt` | The path of your preview song (shared by all profiles) |
-| `applied.txt` | The EQ Attune's last Apply left on Pod, so a second Apply doesn't overwrite `before_attune.txt` with Attune's own |
+| `applied.txt` | The EQs Attune's Applies left on Pod, newest first (up to 64 KB), so a later Apply doesn't overwrite `before_attune.txt` with one of Attune's own |
 | `attune.log` | A log of what Attune did, capped in size. The Q2 has no shell, so this is how to debug on the device: include it in bug reports. |
 
 ## Changelog

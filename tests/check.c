@@ -1371,6 +1371,164 @@ static void check_leave(void) {
     paths_init(dir);
 }
 
+/* A fake Q2 Pod with an EQ per output, answered by hand: pod_answer replies to the request in
+ * q2-attune.eq (a get gives back the output's PEQ, any other body replaces it) */
+enum { JACK, BLUETOOTH };
+static int pod_out;
+static char pod_eq[2][4096];
+
+static void pod_answer(void) {
+    char path[PATH_N], done[PATH_N + 16], ans[8192], seq[64], *req, *body;
+    snprintf(path, sizeof path, "%s/q2-attune.eq", dir);
+    snprintf(done, sizeof done, "%s/q2-attune.eq.done", dir);
+    if (!(req = file_get(path, 0))) return;
+    size_t sl = strcspn(req, "\n");
+    snprintf(seq, sizeof seq, "%.*s", (int)sl, req);
+    body = req[sl] ? req + sl + 1 : req + sl;
+    if (strcmp(body, "get")) snprintf(pod_eq[pod_out], sizeof pod_eq[0], "%s", body);
+    snprintf(ans, sizeof ans, "%s ok\nmode peq\n%s", seq, pod_eq[pod_out]);
+    file_put(done, ans, strlen(ans), 0);
+    free(req);
+}
+
+/* an eq_apply of preset on output out, Pod answering each request as it is sent */
+static void apply_on(eq_t *q, int out, const char *preset) {
+    pod_out = out;
+    free(q->text), q->text = 0;
+    CHECK(eq_apply(q, preset));
+    pod_answer();
+    eq_poll(q);
+    pod_answer();
+    CHECK(eq_poll(q) == EQ_OK && q->text && !strcmp(q->text, preset));
+}
+
+/* the i-th of many presets, two lines each, all different */
+static size_t preset_n(int i, char *out, size_t n) {
+    return (size_t)snprintf(out, n,
+                            "Filter 1: ON PK Fc %d Hz Gain 1 dB Q 1\nFilter 2: ON PK Fc %d Hz Gain 2 dB Q 1\n",
+                            100 + i, 1000 + i);
+}
+
+/* Pod's EQ per output: each Apply keeps the user's own EQ, and only an EQ Attune never applied is
+ * saved, whichever output it came from */
+static void check_eq_keep(void) {
+    char card[PATH_N], app[PATH_N + 16], bak[PATH_N + 32], applied[PATH_N + 32], text[4096], *b;
+    static const char USER_PEQ[] = "Filter 1: ON PK Fc 3000 Hz Gain -4 dB Q 2\n";
+    static const char P1[] = "Filter 1: ON PK Fc 2000 Hz Gain 5 dB Q 1\n";
+    static const char P2[] = "Filter 1: ON PK Fc 700 Hz Gain 2 dB Q 1\n";
+    static const char P3[] = "Filter 1: ON PK Fc 900 Hz Gain 3 dB Q 1\n";
+    static const char FOREIGN[] = "Filter 1: ON PK Fc 6000 Hz Gain -2 dB Q 3\n";
+    static const char OLD[] = "Filter 1: ON PK Fc 800 Hz Gain 3 dB Q 1\n";
+    static const char PAIR[] =
+        "Filter 1: ON PK Fc 2000 Hz Gain 5 dB Q 1\nFilter 2: ON PK Fc 700 Hz Gain 2 dB Q 1\n";
+    snprintf(card, sizeof card, "%s/keep", dir), mkdir(card, 0755);
+    snprintf(app, sizeof app, "%s/.attune", card), mkdir(app, 0755);
+    snprintf(bak, sizeof bak, "%s/EQ/before_attune.txt", card), unlink(bak);
+    snprintf(applied, sizeof applied, "%s/applied.txt", app), unlink(applied);
+    paths_init(app);
+    eq_t q = { 0 };
+
+    /* (a) jack, Bluetooth, jack: the jack's EQ from its first Apply is still Attune's */
+    snprintf(pod_eq[JACK], sizeof pod_eq[0], "%s", USER_PEQ);
+    *pod_eq[BLUETOOTH] = 0; /* no EQ there yet */
+    apply_on(&q, JACK, P1);
+    CHECK((b = file_get(bak, 0)) && !strcmp(b, USER_PEQ)); free(b);
+    apply_on(&q, BLUETOOTH, P2);
+    apply_on(&q, JACK, P3);
+    CHECK(q.backed_up == 0);
+    CHECK((b = file_get(bak, 0)) && !strcmp(b, USER_PEQ)); free(b);
+    /* a real foreign EQ on Bluetooth is still saved */
+    snprintf(pod_eq[BLUETOOTH], sizeof pod_eq[0], "%s", FOREIGN);
+    apply_on(&q, BLUETOOTH, P1);
+    CHECK(q.backed_up == 1);
+    CHECK((b = file_get(bak, 0)) && !strcmp(b, FOREIGN)); free(b);
+
+    /* (b) twenty Applies on Bluetooth between two on the jack */
+    unlink(bak), unlink(applied);
+    snprintf(pod_eq[JACK], sizeof pod_eq[0], "%s", USER_PEQ);
+    *pod_eq[BLUETOOTH] = 0; /* no EQ there yet */
+    apply_on(&q, JACK, P1);
+    for (int i = 0; i < 20; ++i) {
+        snprintf(text, sizeof text, "Filter 1: ON PK Fc %d Hz Gain 1 dB Q 1\n", 100 + i);
+        apply_on(&q, BLUETOOTH, text);
+    }
+    apply_on(&q, JACK, P2);
+    CHECK(q.backed_up == 0);
+    CHECK((b = file_get(bak, 0)) && !strcmp(b, USER_PEQ)); free(b);
+
+    /* (c) an old applied.txt, one EQ and no empty line, is recognised */
+    unlink(bak);
+    file_put(applied, OLD, strlen(OLD), 0);
+    snprintf(pod_eq[JACK], sizeof pod_eq[0], "%s", OLD);
+    apply_on(&q, JACK, P1);
+    CHECK(q.backed_up == 0);
+    CHECK(!(b = file_get(bak, 0))); free(b);
+    snprintf(text, sizeof text, "%s\n%s", P1, OLD);
+    CHECK((b = file_get(applied, 0)) && !strcmp(b, text)); free(b);
+
+    /* (d) only the first or only the last lines of an entry are not that entry */
+    file_put(applied, PAIR, strlen(PAIR), 0);
+    snprintf(pod_eq[JACK], sizeof pod_eq[0], "%s", PAIR);
+    apply_on(&q, JACK, P2);
+    CHECK(q.backed_up == 0);
+    file_put(applied, PAIR, strlen(PAIR), 0);
+    snprintf(pod_eq[JACK], sizeof pod_eq[0], "Filter 1: ON PK Fc 2000 Hz Gain 5 dB Q 1\n");
+    apply_on(&q, JACK, P2);
+    CHECK(q.backed_up == 1);
+    CHECK((b = file_get(bak, 0)) && !strcmp(b, "Filter 1: ON PK Fc 2000 Hz Gain 5 dB Q 1\n")); free(b);
+    unlink(bak);
+    file_put(applied, PAIR, strlen(PAIR), 0);
+    snprintf(pod_eq[JACK], sizeof pod_eq[0], "Filter 2: ON PK Fc 700 Hz Gain 2 dB Q 1\n");
+    apply_on(&q, JACK, P2);
+    CHECK(q.backed_up == 1);
+    CHECK((b = file_get(bak, 0)) && !strcmp(b, "Filter 2: ON PK Fc 700 Hz Gain 2 dB Q 1\n")); free(b);
+
+    /* (e) the same EQ twice is one entry; an EQ without its last '\n' matches its entry too */
+    unlink(bak), unlink(applied);
+    snprintf(pod_eq[JACK], sizeof pod_eq[0], "%s", USER_PEQ);
+    apply_on(&q, JACK, P1);
+    apply_on(&q, JACK, P1);
+    CHECK(q.backed_up == 0);
+    CHECK((b = file_get(applied, 0)) && !strcmp(b, P1)); free(b);
+    peq_applied("Filter 1: ON PK Fc 2500 Hz Gain 1 dB Q 1");
+    int saved = -1;
+    CHECK(peq_backup("Filter 1: ON PK Fc 2500 Hz Gain 1 dB Q 1", &saved) && saved == 0);
+    CHECK(peq_backup("Filter 1: ON PK Fc 2500 Hz Gain 1 dB Q 1\n", &saved) && saved == 0);
+
+    /* very many Applies on Bluetooth: applied.txt stays within 64 KB, holds only whole entries, the
+     * newest first, and still recognises the newest */
+    enum { MANY = 800 };
+    unlink(applied);
+    *pod_eq[BLUETOOTH] = 0;
+    for (int i = 0; i < MANY; ++i) {
+        preset_n(i, text, sizeof text);
+        apply_on(&q, BLUETOOTH, text);
+    }
+    size_t len = 0;
+    b = file_get(applied, &len);
+    CHECK(b && len <= 64 * 1024 && len > 0 && b[len - 1] == '\n');
+    int want = MANY - 1, kept = 0, ok = b != 0;
+    const char *p = b;
+    while (ok && *p) {
+        char w[256];
+        size_t wl = preset_n(want, w, sizeof w);
+        ok = want >= 0 && !strncmp(p, w, wl);
+        p += wl, ++kept, --want;
+        if (*p == '\n') ++p;
+    }
+    CHECK(ok && kept > 1 && kept < MANY);
+    free(b);
+    preset_n(MANY - 1, text, sizeof text);
+    saved = -1;
+    CHECK(peq_backup(text, &saved) && saved == 0);
+    preset_n(0, text, sizeof text);
+    CHECK(peq_backup(text, &saved) && saved == 1);
+
+    free(q.text), free(q.pending);
+    unlink(bak);
+    paths_init(dir);
+}
+
 int main(void) {
     snprintf(dir, sizeof dir, "/tmp/attune-check.XXXXXX");
     if (!mkdtemp(dir)) return perror("mkdtemp"), 1;
@@ -1390,6 +1548,7 @@ int main(void) {
     check_handover();
     check_page_tuning();
     check_leave();
+    check_eq_keep();
     check_signals();
     check_phases();
     check_session();

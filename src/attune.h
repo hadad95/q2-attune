@@ -72,16 +72,16 @@ int eq_send(eq_t *q, const char *body);
 /* Looks for the answer; returns q->state. A wait past EQ_WAIT_MS becomes EQ_TIMEOUT. */
 int eq_poll(eq_t *q);
 /* Apply: preset to Pod's EQ, keeping the PEQ it replaces. A "get" first; when the PEQ it answers
- * isn't the one Attune applied last (applied.txt), it is saved to the card's EQ/before_attune.txt
+ * isn't one Attune applied (applied.txt), it is saved to the card's EQ/before_attune.txt
  * (q->backed_up), and only then is the preset sent, all within eq_poll's EQ_WAITING. One that
  * can't be saved leaves Pod's EQ as it was: EQ_ERROR. 0 when it can't be asked. */
 int eq_apply(eq_t *q, const char *preset);
 /* Before a run exits: polls until the answer (an Apply's preset too) is in, or EQ_FINISH_MS has
  * passed, so the preset isn't left unsent and applied.txt is recorded. */
 void eq_finish(eq_t *q);
-/* The keeping, in store.c: peq_backup saves peq to EQ/before_attune.txt unless it is what
- * peq_applied last recorded or has no filter (1, *saved when it wrote); peq_applied records the
- * PEQ an Apply left. */
+/* The keeping, in store.c: peq_backup saves peq to EQ/before_attune.txt unless it is one of the
+ * EQs peq_applied recorded or has no filter (1, *saved when it wrote); peq_applied records the
+ * PEQ an Apply left, ahead of the earlier ones. */
 int peq_backup(const char *peq, int *saved);
 void peq_applied(const char *peq);
 /* Parses an answer's text into q (the part of eq_poll a check can drive). 1 when it answers

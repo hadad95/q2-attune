@@ -53,7 +53,7 @@ The main page is a list:
 - **Reset calibration** (only with one): Tuning and Apply go on without it; it's kept as `calib.txt.1`, the calibration before.
 - **Preview song**: a list of the card's folders and songs, to pick the song Tuning plays.
 - **Tuning**: a `screen` row that opens the slider editor.
-- **Apply** (writes the preset to Pod's EQ, once), **Save to EQ folder**. No Revert: nothing reaches Pod's EQ before Apply. Apply keeps what it replaces: it asks Pod's EQ first, and when that PEQ isn't the one Attune's last Apply left (`.attune/applied.txt`) and has a filter, saves it to the card's `EQ/before_attune.txt`, which Pod's EQ page can import to go back. Only then is the preset sent; if it can't be saved, Pod's EQ is left as it was. One file, whichever output it came from: the latest PEQ that wasn't Attune's.
+- **Apply** (writes the preset to Pod's EQ, once), **Save to EQ folder**. No Revert: nothing reaches Pod's EQ before Apply. Apply keeps what it replaces: it asks Pod's EQ first, and when that PEQ isn't one Attune's Applies left (`.attune/applied.txt` lists them, as Pod can keep an EQ per output) and has a filter, saves it to the card's `EQ/before_attune.txt`, which Pod's EQ page can import to go back. Only then is the preset sent; if it can't be saved, Pod's EQ is left as it was. One file, whichever output it came from: the latest PEQ that wasn't Attune's.
 - **About**: credits AudioDore and HiBy MSEB as inspiration.
 
 The page shows Pod's current EQ, read with `get`.
