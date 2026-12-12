@@ -1730,6 +1730,97 @@ static void check_recover_cases(void) {
     CHECK(access(path, F_OK) != 0);
 }
 
+/* the entries in a folder, "." and ".." aside */
+static int entries(const char *d) {
+    DIR *x = opendir(d);
+    int n = 0;
+    for (struct dirent *de; x && (de = readdir(x));) n += strcmp(de->d_name, ".") && strcmp(de->d_name, "..");
+    if (x) closedir(x);
+    return n;
+}
+
+/* A name cut in unique() that ends at a space or dot is trimmed before " 2": a clean name, which
+ * can be used, renamed and deleted. A folder on the card under such a name (the double space the
+ * cut used to leave) is a profile too, and the names that aren't profiles' stay refused. */
+static void check_unclean(void) {
+    static const char BASE[] = "Moondrop Blessing 3 Dusk Spinfit tips L", OLD[] = "Moondrop Blessing 3 Dusk Spinfit tips  2";
+    static const char *const KIND[] = { " ", ".", "\xc3\xa9" };
+    static const char *const BAD[] = { "", ".", "..", "../profiles", "Default/", "Default/../Default", "Nope", ".renaming-Zero" };
+    char app[PATH_N], path[3 * PATH_N], profs[2 * PATH_N], made[64], a[64], b[64], c[64], clean[PROFILE_NAME + 8];
+    prof_t p;
+    double v[SLIDERS], w[SLIDERS] = { 0 };
+
+    /* (a) the name made twice: the second is "... tips 2", used, renamed, and another made the same way deleted */
+    fresh_app(app, sizeof app);
+    CHECK(profile_new("Default", made, sizeof made) == 1);
+    CHECK(profile_new(BASE, a, sizeof a) == 1 && !strcmp(a, BASE));
+    CHECK(profile_new(BASE, b, sizeof b) == 1 && !strcmp(b, "Moondrop Blessing 3 Dusk Spinfit tips 2"));
+    CHECK(profile_use("Default") && profile_use(b) && profile_active(&p) && !strcmp(p.name, b));
+    CHECK(profile_rename(b, "Dusk", made, sizeof made) == 1 && !strcmp(made, "Dusk") && profile_active(&p) && !strcmp(p.name, "Dusk"));
+    CHECK(profile_new(BASE, c, sizeof c) == 1 && !strcmp(c, "Moondrop Blessing 3 Dusk Spinfit tips 2"));
+    CHECK(profile_use("Default") && profile_delete(c) == 1);
+    snprintf(path, sizeof path, "%s/profiles/%s", app, c);
+    CHECK(access(path, F_OK) != 0);
+
+    /* (b) names of 36 to 40 bytes with a space, a dot or a two-byte character near the cut, each made
+     * 12 times in a fresh folder: each is clean, at most 40 bytes, unlike the others, and can be used */
+    for (size_t len = 36; len <= 40; ++len)
+        for (size_t at = 33; at <= 38; ++at)
+            for (size_t k = 0; k < sizeof KIND / sizeof *KIND; ++k) {
+                char base[64], names[12][64];
+                size_t kl = strlen(KIND[k]);
+                if (at + kl >= len) continue; /* a letter after it, so the name ends clean */
+                memset(base, 'a', len), base[len] = 0;
+                memcpy(base + at, KIND[k], kl);
+                fresh_app(app, sizeof app);
+                for (int i = 0; i < 12; ++i) {
+                    CHECK(profile_new(base, names[i], sizeof names[i]) == 1);
+                    CHECK(strlen(names[i]) <= PROFILE_NAME && profile_clean_name(names[i], clean, sizeof clean) && !strcmp(clean, names[i]));
+                    CHECK(profile_use(names[i]) && profile_active(&p) && !strcmp(p.name, names[i]));
+                    for (int j = 0; j < i; ++j) CHECK(strcasecmp(names[i], names[j]));
+                }
+            }
+
+    /* (c) a folder on the card under the double-spaced name: its values load, it renames with them, and
+     * another such folder deletes */
+    fresh_app(app, sizeof app);
+    CHECK(profile_new("Default", made, sizeof made) == 1);
+    snprintf(path, sizeof path, "%s/profiles/%s", app, OLD);
+    CHECK(!mkdir(path, 0755));
+    CHECK(profile_use(OLD) && profile_active(&p) && !strcmp(p.name, OLD));
+    w[1] = 3, w[SLIDERS - 1] = 2;
+    CHECK(tuning_save(w));
+    CHECK(profile_use("Default"));
+    tuning_load(v);
+    CHECK(v[1] == 0);
+    CHECK(profile_use(OLD) && (tuning_load(v), v[1] == 3 && v[SLIDERS - 1] == 2));
+    CHECK(profile_rename(OLD, "Dusk", made, sizeof made) == 1 && !strcmp(made, "Dusk") && profile_active(&p) && !strcmp(p.name, "Dusk"));
+    CHECK((tuning_load(v), v[1] == 3 && v[SLIDERS - 1] == 2));
+    snprintf(path, sizeof path, "%s/profiles/Moondrop Blessing 3 Dusk Spinfit tips  3", app);
+    CHECK(!mkdir(path, 0755));
+    CHECK(profile_delete("Moondrop Blessing 3 Dusk Spinfit tips  3") == 1 && access(path, F_OK) != 0);
+    CHECK(profile_active(&p) && !strcmp(p.name, "Dusk"));
+
+    /* (d) names that aren't a profile's are refused and the card is left as it was */
+    fresh_app(app, sizeof app);
+    CHECK(profile_new("Default", made, sizeof made) == 1 && profile_new("Zero", made, sizeof made) == 1);
+    snprintf(profs, sizeof profs, "%s/profiles", app);
+    snprintf(path, sizeof path, "%s/.renaming-Zero", profs);
+    CHECK(!mkdir(path, 0755));
+    CHECK(profile_use("Default"));
+    int before_app = entries(app), before_profs = entries(profs);
+    for (size_t i = 0; i < sizeof BAD / sizeof *BAD; ++i) {
+        CHECK(!profile_use(BAD[i]));
+        CHECK(!profile_rename(BAD[i], "Zz", made, sizeof made));
+        CHECK(!profile_delete(BAD[i]));
+    }
+    CHECK(profile_active(&p) && !strcmp(p.name, "Default"));
+    CHECK(entries(app) == before_app && entries(profs) == before_profs && access(path, F_OK) == 0);
+    snprintf(path, sizeof path, "%s/Default", profs);
+    CHECK(access(path, F_OK) == 0);
+    paths_init(dir);
+}
+
 static void check_recover(void) {
     cut_save(1);
     cut_save(0);
@@ -1768,6 +1859,7 @@ int main(void) {
     check_preview_song();
     check_player_pause();
     check_recover();
+    check_unclean();
     if (!fails) {
         char cmd[PATH_N];
         snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);

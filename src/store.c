@@ -49,14 +49,14 @@ int profile_list(prof_t *out, int max) {
     return n;
 }
 
-/* name is a profile's: a clean name (nothing like "..", no "/": it comes from the page too) whose
- * folder is there */
+/* name is a profile's: exactly one profile_list gives, so no "..", no "/" and no hidden folder
+ * (the name comes from the page too). A folder on the card under an unclean name still counts. */
 static int exists(const char *name) {
-    char path[PATH_N], clean[PROFILE_NAME + 8];
-    struct stat st;
-    if (!profile_clean_name(name, clean, sizeof clean) || strcmp(clean, name)) return 0;
-    prof_path(name, 0, path, sizeof path);
-    return !stat(path, &st) && S_ISDIR(st.st_mode);
+    prof_t l[PROFILES_MAX];
+    int n = profile_list(l, PROFILES_MAX);
+    for (int i = 0; i < n; ++i)
+        if (!strcmp(l[i].name, name)) return 1;
+    return 0;
 }
 
 static int set_active(const char *name) {
@@ -155,10 +155,13 @@ static void unique(char *name, size_t n, const char *skip) {
         for (int i = 0; i < count; ++i)
             if ((!skip || strcasecmp(l[i].name, skip)) && !strcasecmp(l[i].name, try)) clash = 1;
         if (!clash) break;
-        /* room for " k" within PROFILE_NAME, the base cut on a character */
+        /* room for " k" within PROFILE_NAME, the base cut on a character and then of any space or dot at
+         * its end, as profile_clean_name would have it */
         size_t room = PROFILE_NAME - (size_t)snprintf(0, 0, " %d", k), bl = strlen(base);
-        if (bl > room)
+        if (bl > room) {
             for (bl = room; bl && ((unsigned char)base[bl] & 0xc0) == 0x80;) --bl;
+            while (bl && (base[bl - 1] == ' ' || base[bl - 1] == '.')) --bl;
+        }
         snprintf(try, sizeof try, "%.*s %d", (int)bl, base, k);
     }
     snprintf(name, n, "%s", try);
