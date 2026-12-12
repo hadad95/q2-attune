@@ -134,7 +134,7 @@ make check-q2   # the Q2 build under qemu-mipsel, against Q2 Pod's own libraries
 ```
 
 - `make check` covers the biquad maths against the RBJ cookbook, the preset text Pod's parser accepts, the slider mapping, the test signals, the staircases and solve (with a simulated listener), the calibration fit, the files on the card, the page protocol, and the hand-over with Pod (with a fake Pod).
-- `make check-q2` needs `qemu-user` and `ffmpeg`. It previews test songs (FLAC, MP3, 96 kHz FLAC, and MP3s that change channels or sample rate partway) through the Q2 build and checks the output's level against the EQ and its pitch, then checks Calibrate's tones.
+- `make check-q2` needs `qemu-user` and `ffmpeg`. It previews test songs (FLAC, MP3, WavPack, 96 kHz FLAC, and MP3s that change channels or sample rate partway) through the Q2 build, checks the output's level against the EQ, its pitch, and that memory stays under 8 MB, then checks Calibrate's tones.
 
 ## Credits
 

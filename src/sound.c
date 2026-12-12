@@ -28,6 +28,7 @@
 #include <unistd.h>
 
 #define PERIOD 1024                 /* frames an output block: 21 ms */
+#define SWR_ROOM 16384              /* samples one swr_convert() call may give */
 #define RING (PREVIEW_RATE / 2)     /* frames the ring holds: half a second decoded ahead */
 #define DAC "/dev/shanling_dac"
 #define DAC_PCM 0xc0044d1bu
@@ -113,7 +114,7 @@ static void *decode_thread(void *arg) {
     AVPacket *pkt = av_packet_alloc();
     AVFrame *fr = av_frame_alloc();
     AVDictionary *opts = 0;
-    static float out[2 * 16384];
+    static float out[2 * SWR_ROOM];
     uint8_t *o = (uint8_t *)out;
     char url[PATH_N + 8];
     int si = -1, err = 0, empty = 0; /* empty: reads since a seek that gave no sound */
@@ -180,12 +181,21 @@ static void *decode_thread(void *arg) {
                 }
                 in_layout = layout, in_fmt = fr->format, in_rate = fr->sample_rate;
             }
-            int n = swr_convert(swr, &o, 16384, (const uint8_t **)fr->extended_data, fr->nb_samples);
             /* the frame the seek landed in: from the start on, not from the frame's own start */
             int skip = t < song_start ? (int)((song_start - t) * PREVIEW_RATE) : 0;
-            if (skip >= n) continue;
-            if (n > 0) empty = 0;
-            if (n > 0 && !ring_push(out + 2 * skip, n - skip)) break;
+            /* a frame can give more than one room's worth, and swr keeps the rest until it is asked:
+             * so ask again, with no new input, before the next frame is read */
+            int n = swr_convert(swr, &o, SWR_ROOM, (const uint8_t **)fr->extended_data, fr->nb_samples);
+            for (;;) {
+                int drop = skip < n ? skip : n;
+                skip -= drop;
+                if (n > drop) {
+                    empty = 0;
+                    if (!ring_push(out + 2 * drop, n - drop)) goto done;
+                }
+                if (n < SWR_ROOM) break;
+                n = swr_convert(swr, &o, SWR_ROOM, (const uint8_t **)fr->extended_data, 0);
+            }
         }
     }
 done:

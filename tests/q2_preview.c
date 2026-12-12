@@ -2,13 +2,14 @@
  * against Q2 Pod 2.0.0's own FFmpeg and alsa-lib, playing into ALSA's file output. For each
  * song: the level of its 1 kHz tone where the preview starts (a seek into the song) must be the
  * tone's own plus the sliders' response and Auto preamp there, as Q2 Pod's EQ plays it, and
- * its pitch 1 kHz.
+ * its pitch 1 kHz, and its heap stays under 8 MB while it plays (a leaking decoder grows past that).
  *   q2_preview OUT.raw SONG START_S TONE_DB [SLIDER=DB ...]
  * And Calibrate's signals through the same output: the reference at REF_DBFS, the gaps silent,
  * the test band at its level.
  *   q2_preview OUT.raw tones */
 #include "attune.h"
 #include "sound.h"
+#include <malloc.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -76,6 +77,8 @@ int main(int argc, char **argv) {
     preview_chain(&c);
     if (!preview_start(argv[2], atof(argv[3]), 0)) return printf("FAIL %s: didn't start: %s\n", argv[2], preview_error()), 1;
     sleep(2);
+    struct mallinfo mi = mallinfo(); /* the heap while the song plays: a leak grows it per frame */
+    double heap_mb = ((double)mi.uordblks + mi.hblkhd) / (1 << 20);
     preview_stop();
     if (*preview_error()) return printf("FAIL %s: %s\n", argv[2], preview_error()), 1;
 
@@ -100,8 +103,8 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < n; ++i)
         if (up ? pcm[2 * i] < -1000 : pcm[2 * i] > 1000) cycles += up = !up;
     double hz = cycles * (double)PREVIEW_RATE / (double)n;
-    int ok = fabs(got - want) < 0.2 && fabs(hz - 1000) < 20 && !silent;
-    printf("%s %s from %s s: %zu frames, tone %.0f Hz, %.2f dB, want %.2f, %d silent blocks\n", ok ? "ok  " : "FAIL",
-           argv[2], argv[3], n, hz, got, want, silent);
+    int ok = fabs(got - want) < 0.2 && fabs(hz - 1000) < 20 && !silent && heap_mb < 8;
+    printf("%s %s from %s s: %zu frames, tone %.0f Hz, %.2f dB, want %.2f, %d silent blocks, heap %.1f MB\n",
+           ok ? "ok  " : "FAIL", argv[2], argv[3], n, hz, got, want, silent, heap_mb);
     return !ok;
 }
