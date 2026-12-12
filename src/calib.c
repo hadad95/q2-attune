@@ -81,6 +81,16 @@ void tones_fill(tones_t *t, float *lr, int frames) {
     }
 }
 
+int tones_phase(int kind, long long ms, int *next) {
+    static const int END[] = { 0, BURST, BURST + GAP, PAIR_LEN }; /* each phase's, in frames */
+    int last = kind == T_PAIR ? P_TEST : kind == T_REF ? P_REF : -1;
+    for (int p = P_BEFORE; p <= last; ++p) {
+        int end = END[p] * 1000ll / TONE_RATE;
+        if (ms < end) return *next = (int)(end - ms), p;
+    }
+    return *next = -1, P_OVER;
+}
+
 /* ---- The session --------------------------------------------------------------------------- */
 
 const cmp_t CAL_CMP[CAL_CMPS] = {

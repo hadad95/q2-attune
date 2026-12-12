@@ -600,6 +600,24 @@ static int run_session(session_t *s, unsigned seed, const double *m, int odd, do
     return done ? n : -1;
 }
 
+/* Calibrate redraws when an ask's phase changes, and sleeps until then */
+static void check_phases(void) {
+    static const int PAIR[][2] = { { P_BEFORE, 0 }, { P_REF, 500 }, { P_GAP, 650 }, { P_TEST, 1150 } };
+    int next;
+    for (int i = 0; i < 4; ++i) { /* up to each phase's end, and over it */
+        CHECK(tones_phase(T_PAIR, PAIR[i][1] - 1, &next) == PAIR[i][0] && next == 1);
+        CHECK(tones_phase(T_PAIR, PAIR[i][1], &next) == PAIR[i][0] + 1);
+    }
+    CHECK(tones_phase(T_PAIR, 1150, &next) == P_OVER && next == -1);
+    CHECK(tones_phase(T_REF, -110, &next) == P_BEFORE && next == 110);
+    CHECK(tones_phase(T_REF, 0, &next) == P_REF && next == 500);
+    CHECK(tones_phase(T_REF, 500, &next) == P_OVER && next == -1);
+    CHECK(tones_phase(T_NONE, -1, &next) == P_OVER && next == -1);
+    int seen = 0; /* sleeping each time until the change: 4 of them, then no more */
+    for (long long ms = -110; tones_phase(T_PAIR, ms, &next) != P_OVER; ms += next) ++seen;
+    CHECK(seen == 4);
+}
+
 static void check_session(void) {
     static const double M[CAL_BANDS] = { 0, -2.5, -6, -3, 0.5, 1, 4, 2, -5.5, -1 };
     session_t s;
@@ -1181,6 +1199,7 @@ int main(void) {
     check_handover();
     check_page_tuning();
     check_signals();
+    check_phases();
     check_session();
     check_fit();
     check_calib_store();

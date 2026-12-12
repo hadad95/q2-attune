@@ -26,7 +26,6 @@
 #define TOAST_MS 2500
 #define VOLUME_MS 1500 /* the volume box stays this long after a change */
 #define VOL_STEP 2
-#define FRAME_MS 40    /* the redraw while a sound plays: its lights */
 #define LATENCY_MS 110 /* from the ask to the ear: ALSA's buffer and a block */
 #define AUTO_MS 500    /* after an answer, the next comparison plays by itself this much later */
 
@@ -124,23 +123,10 @@ static void play(int kind) {
     cs.kind = kind, cs.asked = mono_ms(), cs.dirty = 1;
 }
 
-static int len_ms(int kind) { return (kind == T_REF ? BURST : PAIR_LEN) * 1000 / TONE_RATE; }
-
-/* where the sound asked last is at the ear, ms from its start; -1 before or after it */
-static int heard_at(void) {
-    if (!cs.kind) return -1;
-    int ms = (int)(mono_ms() - cs.asked - LATENCY_MS);
-    return ms >= 0 && ms < len_ms(cs.kind) ? ms : -1;
-}
-static int sounding_ref(void) {
-    int ms = heard_at();
-    return ms >= 0 && ms < BURST * 1000 / TONE_RATE;
-}
-static int sounding_test(void) {
-    int ms = heard_at(), t0 = (BURST + GAP) * 1000 / TONE_RATE;
-    return cs.kind == T_PAIR && ms >= t0 && ms < t0 + BURST * 1000 / TONE_RATE;
-}
-static int playing(void) { return cs.kind && mono_ms() - cs.asked < LATENCY_MS + len_ms(cs.kind); }
+/* where the sound asked last is at the ear (P_), and the ms until that changes */
+static int phase(int *next) { return tones_phase(cs.kind, mono_ms() - cs.asked - LATENCY_MS, next); }
+static int in_phase(int p) { return phase(&(int){ 0 }) == p; }
+static int playing(void) { return !in_phase(P_OVER); }
 
 /* ---- The session --------------------------------------------------------------------------- */
 
@@ -221,7 +207,8 @@ static void draw_intro(void) {
     para(48, L, 3, 16, TEXT);
     para(118, M, 3, 16, HINT);
     if (cs.sounding) {
-        list_row(196, cs.sel == I_REF, sounding_ref(), "Play the reference", sounding_ref() ? "Playing" : "", 0);
+        int on = in_phase(P_REF);
+        list_row(196, cs.sel == I_REF, on, "Play the reference", on ? "Playing" : "", 0);
         list_row(196 + ROW_H, cs.sel == I_START, 0, "Start the test", "", 0);
     }
     footer(cs.sounding ? "Play: reference \xc2\xb7 < >: volume \xc2\xb7 Return: leave" : "Return: leave");
@@ -241,8 +228,8 @@ static void draw_test(void) {
     centred(48, CAL_NAME[c->test], 30, TEXT, 300);
     snprintf(vs, sizeof vs, "against %s", c->against < 0 ? "1 kHz" : CAL_NAME[c->against]);
     centred(84, vs, 15, HINT, 300);
-    light(VIEW_W / 2 - 148, 108, "Reference", sounding_ref());
-    light(VIEW_W / 2 + 8, 108, "Test", sounding_test());
+    light(VIEW_W / 2 - 148, 108, "Reference", in_phase(P_REF));
+    light(VIEW_W / 2 + 8, 108, "Test", in_phase(P_TEST));
     centred(162, "How was the test?", 17, TEXT, 300);
     option(40, 100, "<", "Quieter");
     option(VIEW_W / 2 - 50, 100, "Centre", "Same");
@@ -462,20 +449,23 @@ int calibrate_main(int argc, char **argv) {
     if (cs.st == ST_FAIL) LOG("calibrate: %s", cs.note);
     cs.dirty = 1;
     long long last = mono_ms();
-    int was = 0;
+    int drawn = P_OVER, boxed = 0; /* the phase and the volume box as last drawn */
     while (!quit) {
         event_t e;
         if (cs.auto_at && mono_ms() >= cs.auto_at) {
             cs.auto_at = 0;
             if (cs.st == ST_TEST && !playing()) play(T_PAIR);
         }
-        int now = playing() || mono_ms() < cs.volume_until;
-        if (cs.dirty || now || was) draw(); /* the lights and the volume box, and once after */
-        was = now;
-        int wait = now ? FRAME_MS : cs.toast[0] || cs.apply.state == EQ_WAITING ? 100 : 1000;
+        if (cs.st == ST_TEST && cs.kind == T_PAIR && !cs.heard && !playing()) cs.heard = 1, cs.dirty = 1;
+        int next, at = phase(&next), box = mono_ms() < cs.volume_until;
+        if (cs.dirty || at != drawn || box != boxed) draw(), drawn = at, boxed = box;
+        at = phase(&next); /* again: drawing takes a while */
+        int wait = cs.toast[0] || cs.apply.state == EQ_WAITING ? 100 : 1000;
+        if (at != drawn) wait = 1;
+        else if (next > 0) wait = (int)fmin(wait, next);
+        if (box) wait = (int)fmax(1, fmin(wait, cs.volume_until - mono_ms()));
         if (cs.auto_at) wait = (int)fmax(1, fmin(wait, cs.auto_at - mono_ms()));
         if (screen_wait(wait, &e)) input(&e), last = mono_ms();
-        if (cs.st == ST_TEST && cs.kind == T_PAIR && !cs.heard && !playing()) cs.heard = 1, cs.dirty = 1;
         if (cs.apply.state == EQ_WAITING) {
             int st = eq_poll(&cs.apply);
             if (st == EQ_OK) {

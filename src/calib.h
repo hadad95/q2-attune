@@ -53,6 +53,11 @@ typedef struct {
 #define PAIR_LEN (2 * BURST + GAP)
 void tones_fill(tones_t *t, float *lr, int frames);
 
+/* Where an ask of kind (T_) is, ms after its sound starts (negative before); *next gets the ms
+ * until that changes, -1 when it won't. What the screen shows of a sound changes only then. */
+enum { P_BEFORE, P_REF, P_GAP, P_TEST, P_OVER };
+int tones_phase(int kind, long long ms, int *next);
+
 /* ---- The session: a staircase per comparison, the comparisons interleaved, then solved ---- */
 
 /* Each band against its neighbour below (an easy judgement, a third of an octave apart), 2 kHz
