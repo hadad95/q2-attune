@@ -492,6 +492,7 @@ int calibrate_main(int argc, char **argv) {
     }
     if (cs.st == ST_RESULT) strength_save();
     sound_end();
+    eq_finish(&cs.apply);
     free(cs.apply.text), free(cs.apply.pending);
     free(tones.ref);
     for (int i = 0; i < CAL_BANDS; ++i) free(tones.test[i]);

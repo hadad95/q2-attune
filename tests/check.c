@@ -1181,6 +1181,70 @@ static void check_theme(void) {
     printf("themes: %d cases, dark and light\n", cases);
 }
 
+/* A run leaving within a second of Apply: eq_finish waits for the preset's answer, so it is sent,
+ * applied.txt is written, and Pod's own PEQ is kept once, not replaced by Attune's on the next Apply */
+static void check_leave(void) {
+    char card[PATH_N], app[PATH_N + 16], bak[PATH_N + 32], applied[PATH_N + 32], eqp[PATH_N + 32];
+    char done[PATH_N + 32], *b;
+    static const char USER_PEQ[] = "Filter 1: ON PK Fc 3000 Hz Gain -4 dB Q 2\n";
+    static const char P1[] = "Filter 1: ON PK Fc 2000 Hz Gain 5 dB Q 1\n";
+    static const char P2[] = "Filter 1: ON PK Fc 700 Hz Gain 2 dB Q 1\n";
+    snprintf(card, sizeof card, "%s/card", dir), mkdir(card, 0755);
+    snprintf(app, sizeof app, "%s/.attune", card), mkdir(app, 0755);
+    snprintf(bak, sizeof bak, "%s/EQ/before_attune.txt", card), unlink(bak);
+    snprintf(applied, sizeof applied, "%s/applied.txt", app), unlink(applied);
+    snprintf(eqp, sizeof eqp, "%s/q2-attune.eq", dir), unlink(eqp);
+    snprintf(done, sizeof done, "%s/q2-attune.eq.done", dir), unlink(done);
+    paths_init(app);
+
+    /* Q2 Pod: each new request answered, a get giving back its PEQ and any other body replacing it */
+    pid_t pid = fork();
+    if (!pid) {
+        char seen[64] = "", peq[4096], ans[8192], *s;
+        snprintf(peq, sizeof peq, "%s", USER_PEQ);
+        for (long long end = mono_ms() + 8000; mono_ms() < end; usleep(100000)) {
+            if (!(s = file_get(eqp, 0))) continue;
+            size_t sl = strcspn(s, "\n");
+            char line[64];
+            snprintf(line, sizeof line, "%.*s", (int)(sl < 63 ? sl : 63), s);
+            if (strcmp(line, seen)) {
+                const char *body = s[sl] ? s + sl + 1 : s + sl;
+                snprintf(seen, sizeof seen, "%s", line);
+                if (strcmp(body, "get")) snprintf(peq, sizeof peq, "%s", body);
+                snprintf(ans, sizeof ans, "%s ok\nmode peq\n%s", seen, peq);
+                file_put(done, ans, strlen(ans), 0);
+            }
+            free(s);
+        }
+        _exit(0);
+    }
+
+    eq_t q = { 0 };
+    CHECK(eq_apply(&q, P1));
+    eq_finish(&q);
+    CHECK(q.state == EQ_OK && q.text && !strcmp(q.text, P1));
+    CHECK((b = file_get(applied, 0)) && !strcmp(b, P1)); free(b);
+    CHECK((b = file_get(bak, 0)) && !strcmp(b, USER_PEQ)); free(b);
+    /* the second Apply finds Attune's own PEQ on Pod, so the user's stays kept */
+    free(q.text), q.text = 0;
+    CHECK(eq_apply(&q, P2));
+    eq_finish(&q);
+    CHECK(q.state == EQ_OK && q.text && !strcmp(q.text, P2));
+    CHECK((b = file_get(bak, 0)) && !strcmp(b, USER_PEQ)); free(b);
+    free(q.text), free(q.pending), q.text = q.pending = 0;
+    kill(pid, SIGKILL), waitpid(pid, 0, 0);
+
+    /* no Pod answering: eq_finish gives up after about 2 s, the preset not sent */
+    eq_t n = { 0 };
+    long long t0 = mono_ms();
+    CHECK(eq_apply(&n, P1));
+    eq_finish(&n);
+    long long took = mono_ms() - t0;
+    CHECK(took >= 1900 && took < 3000 && n.state != EQ_OK);
+    free(n.text), free(n.pending);
+    paths_init(dir);
+}
+
 int main(void) {
     snprintf(dir, sizeof dir, "/tmp/attune-check.XXXXXX");
     if (!mkdtemp(dir)) return perror("mkdtemp"), 1;
@@ -1198,6 +1262,7 @@ int main(void) {
     check_store();
     check_handover();
     check_page_tuning();
+    check_leave();
     check_signals();
     check_phases();
     check_session();

@@ -310,7 +310,7 @@ int tuning_main(int argc, char **argv) {
         if (mono_ms() - last > IDLE_MS) LOG("tuning: idle, leaving"), quit = 1;
     }
     save_changes();
-    preview_stop(), sound_give();
+    preview_stop(), eq_finish(&vs.apply), sound_give();
     free(vs.apply.text), free(vs.apply.pending);
     /* the last frame stays on screen until Q2 Pod draws its page again */
     screen_close();

@@ -43,6 +43,9 @@ void logf_(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
  * q2-attune.eq.done, "<seq> ok" then the mode and the PEQ, or "<seq> error <why>". */
 enum { EQ_IDLE, EQ_WAITING, EQ_OK, EQ_ERROR, EQ_TIMEOUT };
 #define EQ_WAIT_MS 3000 /* Q2 Pod reads the file every 500 ms and answers within the same pass */
+/* a run leaving waits this long: Q2 Pod KILLs a run 3 s after its TERM (Return held), and each
+ * of an Apply's two round trips takes up to 500 ms */
+#define EQ_FINISH_MS 2000
 
 typedef struct {
     int state;          /* EQ_ */
@@ -67,6 +70,9 @@ int eq_poll(eq_t *q);
  * (q->backed_up), and only then is the preset sent, all within eq_poll's EQ_WAITING. One that
  * can't be saved leaves Pod's EQ as it was: EQ_ERROR. 0 when it can't be asked. */
 int eq_apply(eq_t *q, const char *preset);
+/* Before a run exits: polls until the answer (an Apply's preset too) is in, or EQ_FINISH_MS has
+ * passed, so the preset isn't left unsent and applied.txt is recorded. */
+void eq_finish(eq_t *q);
 /* The keeping, in store.c: peq_backup saves peq to EQ/before_attune.txt unless it is what
  * peq_applied last recorded or has no filter (1, *saved when it wrote); peq_applied records the
  * PEQ an Apply left. */

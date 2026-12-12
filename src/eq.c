@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
+#include <unistd.h>
 
 static void eq_path(char *path, const char *ext) {
     snprintf(path, PATH_N, "%s/q2-attune.eq%s", tmp_dir, ext);
@@ -123,6 +124,12 @@ int eq_poll(eq_t *q) {
     free(done);
     if (q->apply && q->state != EQ_WAITING) apply_next(q);
     return q->state;
+}
+
+void eq_finish(eq_t *q) {
+    long long end = mono_ms() + EQ_FINISH_MS;
+    while (eq_poll(q) == EQ_WAITING && mono_ms() < end) usleep(20000);
+    if (q->state == EQ_WAITING) LOG("eq: %s left unanswered as the run ends", q->seq);
 }
 
 int peq_bands_on(const char *text) {
