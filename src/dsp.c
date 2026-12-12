@@ -47,22 +47,20 @@ coeff_t band_coeff(const band_t *b, double rate) {
     return k;
 }
 
-/* |H|^2 of one biquad at w (radians a sample) */
-static double power(const coeff_t *k, double w) {
-    double c1 = cos(w), s1 = sin(w), c2 = cos(2 * w), s2 = sin(2 * w);
-    double nr = k->b0 + k->b1 * c1 + k->b2 * c2, ni = -(k->b1 * s1 + k->b2 * s2);
-    double dr = 1 + k->a1 * c1 + k->a2 * c2, di = -(k->a1 * s1 + k->a2 * s2);
-    return (nr * nr + ni * ni) / (dr * dr + di * di);
-}
-
 /* the preset's bands' coefficients at rate, worked out once for a sweep, as q2-pod's peq.c does */
 static void coeffs(const preset_t *p, double rate, coeff_t *k) {
     for (int i = 0; i < p->n; ++i) k[i] = band_coeff(&p->b[i], rate);
 }
 
+/* |H|^2 of the n biquads in a row at f; the sines are the same for each, so taken once */
 static double power_all(const coeff_t *k, int n, double f, double rate) {
     double pw = 1, w = 2 * PI * f / rate;
-    for (int i = 0; i < n; ++i) pw *= power(&k[i], w);
+    double c1 = cos(w), s1 = sin(w), c2 = cos(2 * w), s2 = sin(2 * w);
+    for (; n > 0; --n, ++k) {
+        double nr = k->b0 + k->b1 * c1 + k->b2 * c2, ni = -(k->b1 * s1 + k->b2 * s2);
+        double dr = 1 + k->a1 * c1 + k->a2 * c2, di = -(k->a1 * s1 + k->a2 * s2);
+        pw *= (nr * nr + ni * ni) / (dr * dr + di * di);
+    }
     return pw;
 }
 
