@@ -1,7 +1,8 @@
 /* make check-q2: Tuning's preview engine (sound.c) as built for the Q2, run under qemu-mipsel
  * against Q2 Pod 2.0.0's own FFmpeg and alsa-lib, playing into ALSA's file output. For each
  * song: the level of its 1 kHz tone where the preview starts (a seek into the song) must be the
- * tone's own plus the sliders' response and Auto preamp there, as Q2 Pod's EQ plays it.
+ * tone's own plus the sliders' response and Auto preamp there, as Q2 Pod's EQ plays it, and
+ * its pitch 1 kHz.
  *   q2_preview OUT.raw SONG START_S TONE_DB [SLIDER=DB ...]
  * And Calibrate's signals through the same output: the reference at REF_DBFS, the gaps silent,
  * the test band at its level.
@@ -95,8 +96,12 @@ int main(int argc, char **argv) {
     for (size_t i = n / 4; i < n; ++i) sum += (double)pcm[2 * i] * pcm[2 * i] + (double)pcm[2 * i + 1] * pcm[2 * i + 1];
     double got = 10 * log10(sum / (2 * (double)(n - n / 4)) * 2) - 20 * log10(32767);
     double want = atof(argv[4]) + preset_db(&plain, 1000, PREVIEW_RATE) + preset_auto_preamp(&plain, PREVIEW_RATE);
-    int ok = fabs(got - want) < 0.2 && !silent;
-    printf("%s %s from %s s: %zu frames, tone %.2f dB, want %.2f, %d silent blocks\n", ok ? "ok  " : "FAIL",
-           argv[2], argv[3], n, got, want, silent);
+    int cycles = 0, up = 0; /* the tone's full swings: off by 70 Hz if 48 kHz plays as 44.1 */
+    for (size_t i = 0; i < n; ++i)
+        if (up ? pcm[2 * i] < -1000 : pcm[2 * i] > 1000) cycles += up = !up;
+    double hz = cycles * (double)PREVIEW_RATE / (double)n;
+    int ok = fabs(got - want) < 0.2 && fabs(hz - 1000) < 20 && !silent;
+    printf("%s %s from %s s: %zu frames, tone %.0f Hz, %.2f dB, want %.2f, %d silent blocks\n", ok ? "ok  " : "FAIL",
+           argv[2], argv[3], n, hz, got, want, silent);
     return !ok;
 }

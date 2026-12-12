@@ -46,9 +46,11 @@ build/host/check: tests/check.c $(SRC) src/theme.c src/*.h VERSION
 # The preview engine built for the Q2 and run under qemu-mipsel against Q2 Pod 2.0.0's own
 # libraries (the sysroot's rootfs/), on songs ffmpeg makes here: a 1 kHz tone after 3 s of
 # silence, as FLAC, MP3 and 96 kHz 24-bit FLAC, each previewed from 3 s on, flat and with Tuning's sliders; then
-# Calibrate's signals through the same output.
+# Calibrate's signals through the same output. Three more songs change on the way: stereo to mono,
+# mono to stereo, and 44.1 to 48 kHz.
 ROOTFS = $(SYSROOT)/rootfs
-SONGS = build/songs/tone.flac build/songs/tone.mp3 build/songs/tone96.flac
+SONGS = build/songs/tone.flac build/songs/tone.mp3 build/songs/tone96.flac \
+        build/songs/tomo.mp3 build/songs/most.mp3 build/songs/rate.mp3
 check-q2: build/q2/q2_preview $(SONGS)
 	@for s in $(SONGS); do \
 	    for v in "" "presence=4 body=-2 tilt=1.5" "air=-4 sibilance=-6 warmth=3"; do \
@@ -71,6 +73,22 @@ build/songs/tone.mp3: build/songs/tone.flac
 	ffmpeg -v error -y -i $< -b:a 320k $@
 build/songs/tone96.flac: build/songs/tone.flac
 	ffmpeg -v error -y -i $< -ar 96000 -sample_fmt s32 $@
+# The parts of the songs that change: 4 s of the tone, without the encoder's silent start, so that
+# it sounds across the join. Mono plays 3 dB lower as stereo: its part is sqrt(2) times as loud.
+PART = @mkdir -p build/songs; ffmpeg -v error -f lavfi -i "aevalsrc=$(1)*sin(2*PI*1000*t):s=$(2):d=4.1:c=$(3)" \
+       -b:a 320k -f mp3 - | ffmpeg -v error -y -ss 0.1 -i - -c copy -id3v2_version 0 -write_xing 0 $@
+build/songs/part-st.mp3:
+	$(call PART,0.2511886,44100,stereo)
+build/songs/part-mo.mp3:
+	$(call PART,0.3552344,44100,mono)
+build/songs/part-st48.mp3:
+	$(call PART,0.2511886,48000,stereo)
+build/songs/tomo.mp3: build/songs/part-st.mp3 build/songs/part-mo.mp3
+	cat $^ > $@
+build/songs/most.mp3: build/songs/part-mo.mp3 build/songs/part-st.mp3
+	cat $^ > $@
+build/songs/rate.mp3: build/songs/part-st.mp3 build/songs/part-st48.mp3
+	cat $^ > $@
 
 clean:
 	rm -rf build dist

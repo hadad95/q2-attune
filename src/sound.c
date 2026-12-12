@@ -131,17 +131,11 @@ static void *decode_thread(void *arg) {
         snprintf(error, sizeof error, "Can't decode this song's format");
         goto done;
     }
-    int64_t layout = dc->channel_layout ? (int64_t)dc->channel_layout
-                                        : av_get_default_channel_layout(dc->channels);
-    swr = swr_alloc_set_opts(0, AV_CH_LAYOUT_STEREO, AV_SAMPLE_FMT_FLT, PREVIEW_RATE, layout,
-                             dc->sample_fmt, dc->sample_rate, 0, 0);
-    if (!swr || swr_init(swr) < 0) {
-        snprintf(error, sizeof error, "Can't resample this song");
-        goto done;
-    }
     LOG("preview: %s, %s, %d Hz, %d ch, from %.1f s to %s", song, codec->name, dc->sample_rate,
         dc->channels, song_start, song_end > 0 ? "the cue's end" : "the end");
     double tb = av_q2d(st->time_base);
+    int64_t in_layout = 0; /* what swr was made for: a song can change layout, format or rate */
+    int in_fmt = -1, in_rate = 0;
     for (int seek = 1; running;) {
         if (seek) {
             av_seek_frame(ic, -1, (int64_t)(song_start * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD);
@@ -171,6 +165,20 @@ static void *decode_thread(void *arg) {
             if (song_end > 0 && t >= song_end) {
                 seek = 1;
                 break;
+            }
+            int64_t layout = (int64_t)fr->channel_layout;
+            if (!layout || av_get_channel_layout_nb_channels((uint64_t)layout) != fr->channels)
+                layout = av_get_default_channel_layout(fr->channels);
+            if (!swr || layout != in_layout || fr->format != in_fmt || fr->sample_rate != in_rate) {
+                if (swr) LOG("preview: now %d Hz, %d ch", fr->sample_rate, fr->channels);
+                swr_free(&swr);
+                swr = swr_alloc_set_opts(0, AV_CH_LAYOUT_STEREO, AV_SAMPLE_FMT_FLT, PREVIEW_RATE,
+                                         layout, fr->format, fr->sample_rate, 0, 0);
+                if (!swr || swr_init(swr) < 0) {
+                    snprintf(error, sizeof error, "Can't resample this song");
+                    goto done;
+                }
+                in_layout = layout, in_fmt = fr->format, in_rate = fr->sample_rate;
             }
             int n = swr_convert(swr, &o, 16384, (const uint8_t **)fr->extended_data, fr->nb_samples);
             /* the frame the seek landed in: from the start on, not from the frame's own start */
