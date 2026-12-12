@@ -108,6 +108,10 @@ In `/mnt/mmc/.attune/`:
 | `applied.txt` | The EQ Attune's last Apply left on Pod, so a second Apply doesn't overwrite `before_attune.txt` with Attune's own |
 | `attune.log` | A log of what Attune did, capped in size. The Q2 has no shell, so this is how to debug on the device: include it in bug reports. |
 
+## Changelog
+
+What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+
 ## Building
 
 Attune is C, cross-compiled for the Q2's MIPS CPU with clang and ld.lld, and linked against the Q2's own glibc, ALSA and FFmpeg 4.2 libraries.
