@@ -17,11 +17,18 @@ Calibrate is inspired by AudioDore's SoundEQ Dore, and Tuning by HiBy's MSEB. At
 
 ## Install
 
-1. Download `attune.zip` from a release, or build it (below).
-2. Copy the `.attune` folder to the root of the Q2's card, through a card reader or the Q2's USB storage mode. On the card it's `/mnt/mmc/.attune/`.
-3. On the Q2, open **Library → Apps → Attune**.
+**From the App Store:** with the Q2 on Wi-Fi, open **Library → App Store** and choose Attune. Updates come from there too.
 
-To update, copy a new `.attune` folder over the old one. Your settings stay, since a build contains only `q2-attune`, `q2app` and `run`.
+**By hand:**
+
+1. Download `attune.zip` from the [latest release](https://github.com/hadad95/q2-attune/releases/latest), or build it (below).
+2. Copy the `.attune` folder to the root of the Q2's card, through a card reader or the Q2's USB storage mode. On the card it's `/mnt/mmc/.attune/`.
+
+Then, on the Q2, open **Library → Apps → Attune**.
+
+To update by hand, copy the new `.attune` folder over the old one, without deleting the old one first: your profiles and calibrations are in it.
+
+Updating from the App Store keeps them too. **Removing Attune there deletes them**, with the rest of the folder: to keep them, copy `.attune/profiles/` off the card first.
 
 ## Using it
 
