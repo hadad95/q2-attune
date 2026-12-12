@@ -25,6 +25,8 @@ To update, copy a new `.attune` folder over the old one. Your settings stay, sin
 
 ## Using it
 
+![Attune's page in Q2 Pod: the Calibrate, Preview song, Tuning, Apply and Save to EQ folder rows](docs/screenshots/page.png)
+
 The page lists, from top to bottom:
 
 | Row | What it does |
@@ -45,6 +47,8 @@ Nothing changes Pod's EQ until you choose **Apply**. Attune's screens follow you
 
 About 4 minutes. Sit somewhere quiet, with your IEMs seated as usual.
 
+![Calibrate comparing 12.5 kHz against 10 kHz, 23% done, with the Quieter, Same and Louder answers](docs/screenshots/calibrate-test.png)
+
 1. **First screen:** choose *Play the reference* and set a comfortable volume with `<` and `>`. When you leave Calibrate, the volume goes back to what it was.
 2. **The test:** each comparison plays a sound and then a test tone, once by itself. Answer how the test tone sounded:
 
@@ -62,6 +66,8 @@ About 4 minutes. Sit somewhere quiet, with your IEMs seated as usual.
 How it works: 10 bands from 2 to 16 kHz, compared in 13 pairs. Most pairs are neighbouring bands, which are easy to judge; 2, 4, 8 and 16 kHz are also compared with a 1 kHz reference, so errors can't add up along the chain. Each pair runs its own adaptive staircase, and all 13 results are solved together by least squares, so one misjudged pair is outvoted. The tones are sines with a gentle warble and a trace of narrow-band noise: steady and easy to judge, yet no single narrow dip in your IEMs decides a band. The correction is fitted with at most 8 peaking filters, boosts halved and capped at ±6 dB.
 
 ### Tuning
+
+![Tuning with Tilt at −3 dB and Body at +3 dB: the curve, and the sliders from Tilt to Edge](docs/screenshots/tuning.png)
 
 Tuning pauses your music and plays the song chosen in the **Preview song** row on Attune's page, from its start, looping, through Attune's own filters with your calibration. With none chosen, it plays the song you were listening to, from where you were, and says so.
 
