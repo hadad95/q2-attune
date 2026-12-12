@@ -72,18 +72,23 @@ extern const cmp_t CAL_CMP[CAL_CMPS];
 
 #define CAL_MIN -12.0       /* the test band's level range, dB from what it is against */
 #define CAL_MAX 12.0
-#define CAL_START 3         /* each comparison starts this far at most from 0, at random */
-#define CAL_STEP0 2.0       /* the first step; halved at each turn, down to 1 dB */
-#define CAL_STEP_MIN 1.0
-#define CAL_REVERSALS 3     /* a comparison is done after this many turns ("same" is one) */
-#define CAL_USED 2          /* its result: the mean of the last this many */
-#define CAL_TRIALS 6        /* or after this many answers (about 48 in a session) */
+#define CAL_START 6.0       /* each edge is sought from this far out: clearly louder, or quieter */
+#define CAL_STEP 3.0        /* a move, dB */
+#define CAL_LOST 9.0        /* "quieter" every time up to here: the test isn't heard */
 
 enum { ANS_QUIETER, ANS_SAME, ANS_LOUDER };
+/* One comparison: its two edges are sought, where the test stops sounding louder and where it
+ * stops sounding quieter, each from a level clearly past it; the match is their middle. */
 typedef struct {
-    double level, step, prev; /* prev: the level answered before */
-    double rev[CAL_TRIALS];   /* the turns: a "same" level, or the middle of a turn's two */
-    int nrev, trials, dir, done; /* dir: the last move, +1 up, -1 down, 0 none */
+    double level, prev; /* the level to ask, and the one answered before */
+    double first;       /* the first edge */
+    double same;        /* the innermost level past the first edge: the second lies beyond it */
+    double match;       /* the result, once done; NAN when no difference was heard either way */
+    int side;           /* the edge sought: +1 louder's, -1 quieter's */
+    int last;           /* the answer before, of this edge: -1, 0, 1; NONE at its start */
+    int stage;          /* 0 the first edge, 1 the second, 2 both passed in one move: between them */
+    int missed;         /* the first edge wasn't found, to the end of the range */
+    int trials, quiets, lost, done; /* quiets: its "quieter" answers; lost: the test isn't heard */
 } stair_t;
 typedef struct {
     stair_t c[CAL_CMPS];
@@ -92,19 +97,20 @@ typedef struct {
 } session_t;
 
 void session_init(session_t *s, unsigned seed); /* s->cur: the first comparison to ask */
-/* The answer for comparison s->cur at its level. The test goes down after louder, up after
- * quieter; "same" records the level as a turn and tries the other side, a finer step. Moves
- * s->cur to another comparison still going, at random. 1 when every one is done. */
+/* The answer for comparison s->cur at its level; moves s->cur to another comparison still going,
+ * at random. 1 when every one is done. */
 int session_answer(session_t *s, int ans);
-/* A comparison's result: the test band's level, dB, where it sounded as loud. */
+/* A comparison's result: the test band's level, dB, where it sounded as loud; NAN when no
+ * difference was heard, however large. */
 double session_diff(const session_t *s, int c);
 double session_progress(const session_t *s); /* 0 to 1 */
-/* The bands the listener couldn't hear, bit i for CAL_FC[i]: a comparison of one answered
- * "quieter" every time, never turned, CAL_TRIALS steps up (12 dB) to +9 dB at least. Its result
- * would be a boost of all the room there was. */
+/* The bands that couldn't be judged, bit i for CAL_FC[i]: not heard (a comparison of one answered
+ * "quieter" every time, up to CAL_LOST: its result would be a boost of all the room there was),
+ * or no difference heard in any comparison of it. */
 unsigned session_unheard(const session_t *s);
 /* The bands' matches against 1 kHz, from every comparison's result by weighted least squares
- * (cmp_diffs: CAL_CMPS results); an unheard band's comparisons left out, its match 0. */
+ * (cmp_diffs: CAL_CMPS results, a NAN left out); an unheard band's comparisons left out, its
+ * match 0. */
 void session_solve(const double *cmp_diffs, unsigned unheard, double match[CAL_BANDS]);
 
 /* ---- The result ---------------------------------------------------------------------------- */
@@ -118,7 +124,7 @@ typedef struct {
     char date[24];             /* "2026-12-11 21:40", local time */
     int strength;              /* % */
     double match[CAL_BANDS];   /* the answers: each band's match, dB */
-    unsigned unheard;          /* bands not heard (session_unheard): match 0, left uncorrected */
+    unsigned unheard;          /* bands not judged (session_unheard): match 0, left uncorrected */
     double corr[CAL_BANDS];    /* the correction at each centre, at 100% (calib_fit) */
     int nf;
     band_t f[CAL_FILTERS];     /* the fitted filters, at 100% */

@@ -3,13 +3,12 @@
  * until asked: on the first screen Play/Pause (or the row) plays the 1 kHz reference, for setting
  * the volume with < and >; in the test each comparison, a reference then a test band, plays once
  * by itself (Play/Pause plays it again), and > says the test was louder, < quieter, Centre the
- * same. Each comparison's level moves
- * after each answer in steps that shrink as the answers turn (calib.c's staircase), the
- * comparisons interleaved: each band against its neighbour, and a few against 1 kHz. Return opens
- * a menu to resume, start over or leave. At the end the sound goes back (the music paused where
- * it was), the bands' matches are solved from every comparison, fitted and saved, and the result
- * shows with its Strength, compared with the calibration before, and can be applied to Pod's EQ
- * from there. */
+ * same. Each comparison starts clearly louder or quieter and closes in from both sides, its match
+ * the middle of where "louder" and "quieter" stop (calib.c), the comparisons interleaved: each
+ * band against its neighbour, and a few against 1 kHz. Return opens a menu to resume, start over
+ * or leave. At the end the sound goes back (the music paused where it was), the bands' matches
+ * are solved from every comparison, fitted and saved, and the result shows with its Strength,
+ * compared with the calibration before, and can be applied to Pod's EQ from there. */
 #include "attune.h"
 #include "calib.h"
 #include "screen.h"
@@ -154,18 +153,16 @@ static void finish(void) {
     double d[CAL_CMPS];
     for (int c = 0; c < CAL_CMPS; ++c) {
         const stair_t *b = &cs.s.c[c];
-        char rev[160] = "";
-        size_t n = 0;
-        for (int k = 0; k < b->nrev && n < sizeof rev; ++k)
-            n += (size_t)snprintf(rev + n, sizeof rev - n, " %g", b->rev[k]);
+        char match[32] = "no difference heard";
         d[c] = session_diff(&cs.s, c);
-        LOG("calibrate: %s against %s: %d answers, turned at%s: %g dB", CAL_NAME[CAL_CMP[c].test],
-            CAL_CMP[c].against < 0 ? "1 kHz" : CAL_NAME[CAL_CMP[c].against], b->trials, n ? rev : " none", d[c]);
+        if (!isnan(d[c])) snprintf(match, sizeof match, "%g dB%s", d[c], b->lost ? ", not heard" : "");
+        LOG("calibrate: %s against %s: %d answers: %s", CAL_NAME[CAL_CMP[c].test],
+            CAL_CMP[c].against < 0 ? "1 kHz" : CAL_NAME[CAL_CMP[c].against], b->trials, match);
     }
     cs.res.unheard = session_unheard(&cs.s);
     session_solve(d, cs.res.unheard, cs.res.match);
     for (int i = 0; i < CAL_BANDS; ++i)
-        if (cs.res.unheard >> i & 1) LOG("calibrate: %s not heard: left as it is", CAL_NAME[i]);
+        if (cs.res.unheard >> i & 1) LOG("calibrate: %s couldn't be judged: left as it is", CAL_NAME[i]);
     char line[200];
     size_t n = 0;
     for (int i = 0; i < CAL_BANDS; ++i) {
@@ -199,7 +196,7 @@ static void draw_intro(void) {
     static const char *const L[] = {
         "A listening test for the IEMs you're wearing.",
         "You hear a reference and a test sound: say if",
-        "the test was louder, quieter or the same. 4 min.",
+        "the test was louder, quieter or the same. 5 min.",
     };
     static const char *const M[] = {
         "Sit somewhere quiet, IEMs seated as usual.",
@@ -258,13 +255,18 @@ static void draw_result(void) {
     char sub[96], val[16];
     preset_t p = { 0 };
     double f[CAL_BANDS], db[CAL_BANDS];
-    if (cs.res.unheard) { /* "16 kHz not heard: left as it is"; with more, their names */
+    int left = __builtin_popcount(cs.res.unheard);
+    if (left == CAL_BANDS)
+        snprintf(sub, sizeof sub, "No differences heard: nothing to correct");
+    else if (left > 3)
+        snprintf(sub, sizeof sub, "%d bands couldn't be judged: left as they are", left);
+    else if (left) { /* "16 kHz couldn't be judged: left as it is"; with more, their names */
         size_t n = 0;
         for (int i = 0; i < CAL_BANDS; ++i)
             if (cs.res.unheard >> i & 1)
                 n += (size_t)snprintf(sub + n, sizeof sub - n, "%s%.*s", n ? ", " : "",
                                       (int)strcspn(CAL_NAME[i], " "), CAL_NAME[i]);
-        snprintf(sub + n, sizeof sub - n, " kHz not heard: left as it is");
+        snprintf(sub + n, sizeof sub - n, " kHz couldn't be judged: left as %s", left > 1 ? "they are" : "it is");
     } else if (cs.have_prev)
         snprintf(sub, sizeof sub, "Within %.1f dB of the calibration before", calib_diff(&cs.res, &cs.prev));
     else

@@ -52,7 +52,7 @@ Nothing changes Pod's EQ until you choose **Apply**. Attune's screens follow you
 
 ### Calibrate
 
-About 4 minutes. Sit somewhere quiet, with your IEMs seated as usual.
+About 5 minutes. Sit somewhere quiet, with your IEMs seated as usual.
 
 ![Calibrate comparing 12.5 kHz against 10 kHz, 23% done, with the Quieter, Same and Louder answers](docs/screenshots/calibrate-test.png)
 
@@ -67,8 +67,8 @@ About 4 minutes. Sit somewhere quiet, with your IEMs seated as usual.
    | Play/Pause | Play the pair again |
    | Return | Menu: resume, start over, or leave without saving |
 
-   Judge only loudness, not pitch or sharpness. When they sound the same, answer *Same*: that's the match, and it finishes that comparison.
-3. **Result:** a curve of the correction (a band you couldn't hear, often 16 kHz, is left as it is and named at the top), and its **Strength** (0–100%, 50% to start). The calibration is saved, but isn't on Pod's EQ until you apply it: **Apply to Pod's EQ** there, or Apply on Attune's page, puts it on with your Tuning sliders. *Discard this calibration* brings back the one before.
+   Judge only loudness, not pitch or sharpness. Each comparison starts with a clear difference, then closes in from both sides, so *Same* is a useful answer: it shows where you stop hearing one. If you never hear a difference, Attune leaves that band as it is.
+3. **Result:** a curve of the correction (a band you couldn't hear or judge, often 16 kHz, is left as it is and named at the top), and its **Strength** (0–100%, 50% to start). The calibration is saved, but isn't on Pod's EQ until you apply it: **Apply to Pod's EQ** there, or Apply on Attune's page, puts it on with your Tuning sliders. *Discard this calibration* brings back the one before.
 
 How it works: 10 bands from 2 to 16 kHz, compared in 13 pairs. Most pairs are neighbouring bands, which are easy to judge; 2, 4, 8 and 16 kHz are also compared with a 1 kHz reference, so errors can't add up along the chain. Each pair runs its own adaptive staircase, and all 13 results are solved together by least squares, so one misjudged pair is outvoted. The tones are sines with a gentle warble and a trace of narrow-band noise: steady and easy to judge, yet no single narrow dip in your IEMs decides a band. The correction is fitted with at most 8 peaking filters, boosts halved and capped at ±6 dB.
 

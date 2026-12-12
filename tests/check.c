@@ -586,7 +586,7 @@ static void check_signals(void) {
 
 /* The listener's error: each answer judged off by a random amount, a normal spread of this
  * standard deviation, dB (0: a perfect listener). Its own generator, so a run is repeatable. */
-static double listen_sd;
+static double listen_sd, listen_same = 0.75;
 static unsigned long long listen_seed = 88172645463325252ULL;
 
 static double listen_error(void) {
@@ -599,15 +599,15 @@ static double listen_error(void) {
 }
 
 /* a listener whose band k sounds as loud as 1 kHz at m[k] dB: for a comparison, the test sounds
- * as loud as what it is against at m[test] - m[against]; "same" within 0.75 dB of that, else
- * louder above it and quieter below; bias shifts one comparison's truth (a misjudged one), and
+ * as loud as what it is against at m[test] - m[against]; "same" within listen_same of that,
+ * else louder above it and quieter below; bias shifts one comparison's truth (a misjudged one), and
  * listen_sd blurs every answer */
 static int listener(const session_t *s, const double *m, int odd, double bias) {
     const cmp_t *c = &CAL_CMP[s->cur];
     double truth = m[c->test] - (c->against < 0 ? 0 : m[c->against]) + (s->cur == odd ? bias : 0) +
                    (listen_sd ? listen_error() : 0);
     double l = s->c[s->cur].level;
-    return fabs(l - truth) < 0.75 ? ANS_SAME : l > truth ? ANS_LOUDER : ANS_QUIETER;
+    return fabs(l - truth) < listen_same ? ANS_SAME : l > truth ? ANS_LOUDER : ANS_QUIETER;
 }
 
 static int run_session(session_t *s, unsigned seed, const double *m, int odd, double bias, double *got) {
@@ -644,7 +644,7 @@ static void check_session(void) {
     double got[CAL_BANDS];
     session_init(&s, 12345);
     for (int i = 0; i < CAL_CMPS; ++i)
-        CHECK_QUIET(fabs(s.c[i].level) <= CAL_START && s.c[i].level == floor(s.c[i].level) && s.c[i].step == CAL_STEP0);
+        CHECK_QUIET(fabs(fabs(s.c[i].level) - CAL_START) <= 1 && s.c[i].level * s.c[i].side > 0);
     CHECK(s.cur >= 0 && s.cur < CAL_CMPS && session_progress(&s) == 0);
     /* every band in the chain, every chain link anchored back to 1 kHz */
     int seen[CAL_BANDS] = { 0 }, anchors = 0;
@@ -659,7 +659,7 @@ static void check_session(void) {
     /* a whole session by a listener who says "same" within 0.75 dB: each comparison as close as
      * that, each band within twice it (the chain's small misses add, the anchors bound them) */
     int n = run_session(&s, 12345, M, -1, 0, got);
-    CHECK(n > 0 && n == s.answers && n <= CAL_CMPS * CAL_TRIALS && session_progress(&s) == 1);
+    CHECK(n > 0 && n == s.answers && n <= CAL_CMPS * 8 && session_progress(&s) == 1);
     for (int i = 0; i < CAL_BANDS; ++i) CHECK_QUIET(NEAR(got[i], M[i], 1.5));
     printf("staircases: %d answers for %d comparisons\n", n, CAL_CMPS);
     double worst = 0;
@@ -688,9 +688,38 @@ static void check_session(void) {
     }
     listen_sd = 0;
     double rms = sqrt(se / runs / CAL_BANDS);
-    CHECK(!unfinished && !misheard && answers / runs <= 55 && rms <= 1.4 && worst_sum / runs <= 2.5);
+    CHECK(!unfinished && !misheard && answers / runs <= 68 && rms <= 1.4 && worst_sum / runs <= 2.5);
     printf("a listener 1.5 dB off an answer: %.0f answers, %.2f dB a band, worst band %.1f dB (%d sessions)\n",
            answers / runs, rms, worst_sum / runs, runs);
+    /* a listener who can't tell 1 to 4 dB apart gets as close: the middle of the two edges doesn't
+     * depend on how wide "same" is. One "same" taken as the match missed by up to that much */
+    for (listen_same = 1; listen_same <= 4; ++listen_same) {
+        double off = 0, total = 0;
+        for (unsigned seed = 1; seed <= 100; ++seed) {
+            total += run_session(&s, seed * 7919, M, -1, 0, got);
+            CHECK_QUIET(!session_unheard(&s));
+            for (int i = 0; i < CAL_BANDS; ++i) off += (got[i] - M[i]) * (got[i] - M[i]);
+        }
+        off = sqrt(off / 100 / CAL_BANDS);
+        CHECK(off <= 1.2 && total / 100 <= 70);
+        printf("\"same\" within %.0f dB: %.0f answers, %.2f dB a band\n", listen_same, total / 100, off);
+    }
+    /* "same" to everything: no band judged, all left at 0, whatever the random starts */
+    for (unsigned seed = 1; seed <= 100; ++seed) {
+        listen_same = 99;
+        int k = run_session(&s, seed, M, -1, 0, got);
+        unsigned none = session_unheard(&s);
+        for (int c = 0; c < CAL_CMPS; ++c) CHECK_QUIET(isnan(d[c] = session_diff(&s, c)));
+        session_solve(d, none, got);
+        CHECK_QUIET(k > 0 && k <= CAL_CMPS * 6 && none == (1u << CAL_BANDS) - 1);
+        for (int i = 0; i < CAL_BANDS; ++i) CHECK_QUIET(got[i] == 0);
+    }
+    listen_same = 0.75;
+    /* one comparison without a difference heard is left out; the band keeps its other one */
+    for (int c = 0; c < CAL_CMPS; ++c) d[c] = M[CAL_CMP[c].test] - (CAL_CMP[c].against < 0 ? 0 : M[CAL_CMP[c].against]);
+    d[3] = NAN; /* 4 kHz against 3.15; 4 kHz against 1 kHz stays */
+    session_solve(d, 0, got);
+    for (int i = 0; i < CAL_BANDS; ++i) CHECK_QUIET(NEAR(got[i], M[i], 1e-9));
     /* a band the listener can't hear: its comparisons "quieter" every time, never turned; it's
      * marked, left at 0 and out of the solve, and the rest come out as before */
     for (int gone = 9; gone >= 1; gone -= 8) { /* 16 kHz, the chain's end; 2.5 kHz, a link in it */
@@ -717,27 +746,36 @@ static void check_session(void) {
         calib_fit(&a), calib_fit(&b);
         CHECK(a.corr[9] == 0 && NEAR(a.corr[8], b.corr[8], 1e-9));
     }
-    /* "same": the match, where it is, and that comparison is done; louder then quieter: a turn at
-     * the middle of the two levels, the step halved */
-    session_init(&s, 5);
-    int c = s.cur, guard = 0;
-    double l0 = s.c[c].level;
-    double down = fmax(CAL_MIN, l0 - CAL_STEP0);
-    session_answer(&s, ANS_LOUDER); /* down a first step */
-    while (s.cur != c && guard++ < 1000) session_answer(&s, ANS_QUIETER);
-    CHECK(s.cur == c && s.c[c].level == down);
-    session_answer(&s, ANS_SAME);
-    CHECK(s.c[c].done && s.c[c].nrev == 1 && s.c[c].rev[0] == down && session_diff(&s, c) == down);
-    int back = 0;
-    for (guard = 0; guard < 1000 && session_answer(&s, ANS_QUIETER) == 0; ++guard) back += s.cur == c;
-    CHECK(!back); /* never asked again */
-    session_init(&s, 7);
-    c = s.cur, l0 = s.c[c].level, guard = 0;
-    session_answer(&s, ANS_LOUDER);
-    while (s.cur != c && guard++ < 1000) session_answer(&s, ANS_LOUDER);
-    session_answer(&s, ANS_QUIETER); /* a turn: between l0 - step and its level before */
-    CHECK(s.c[c].nrev == 1 && s.c[c].rev[0] == (l0 + fmax(CAL_MIN, l0 - CAL_STEP0)) / 2 &&
-          s.c[c].step == fmax(CAL_STEP_MIN, CAL_STEP0 / 2));
+    /* one comparison's answers, from 6 dB out on either side: its levels and its match */
+    static const struct { const char *ans; double level[8], match; } WAY[] = {
+        /* louder at 6 and 3, the same at 0; then from 6 below: quieter, the same: edges 1.5, -4.5 */
+        { "++0-0", { 6, 3, 0, -6, -3 }, -1.5 },
+        /* quieter at -6 and -3, next to a level known to be the same: not asked again */
+        { "++0--", { 6, 3, 0, -6, -3 }, 0 },
+        /* louder to quieter in one move: halfway, once */
+        { "++-0", { 6, 3, 0, 1.5 }, 1.5 },
+        { "++-+", { 6, 3, 0, 1.5 }, 0.75 },
+        { "++--", { 6, 3, 0, 1.5 }, 2.25 },
+        /* not louder yet at 6 and 9: further out; then the other edge from inside the known ones */
+        { "00+0-", { 6, 9, 12, 0, -3 }, 4.5 },
+        /* louder all the way down */
+        { "+++++++", { 6, 3, 0, -3, -6, -9, -12 }, -12 },
+    };
+    for (size_t w = 0; w < sizeof WAY / sizeof *WAY; ++w)
+        for (int side = 1; side >= -1; side -= 2) { /* and mirrored, from quieter up */
+            if (side < 0 && strspn(WAY[w].ans, "+") == strlen(WAY[w].ans)) continue; /* that is a band not heard */
+            unsigned seed = 1;
+            do session_init(&s, seed++);
+            while (s.c[s.cur].level != side * CAL_START);
+            int c = s.cur, k = 0, again = 0;
+            for (int i = 0; i < CAL_CMPS; ++i) s.c[i].done = i != c; /* this one alone */
+            for (; WAY[w].ans[k]; ++k) {
+                CHECK(!s.c[c].done && s.c[c].level == side * WAY[w].level[k]);
+                int a = WAY[w].ans[k] == '0' ? 0 : (WAY[w].ans[k] == '+' ? 1 : -1) * side;
+                again = session_answer(&s, a > 0 ? ANS_LOUDER : a < 0 ? ANS_QUIETER : ANS_SAME);
+            }
+            CHECK(again && s.c[c].done && s.c[c].trials == k && NEAR(session_diff(&s, c), side * WAY[w].match, 1e-9));
+        }
     session_t u;
     session_init(&u, 999), session_init(&s, 12345);
     int differ = 0;

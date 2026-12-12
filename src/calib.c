@@ -111,67 +111,94 @@ static void next_cmp(session_t *s) {
     s->cur = pick;
 }
 
+#define NONE 2 /* stair_t.last: nothing asked of this edge yet */
+
 void session_init(session_t *s, unsigned seed) {
     memset(s, 0, sizeof *s);
     s->seed = seed ? seed : 1;
     for (int i = 0; i < CAL_CMPS; ++i) {
-        s->c[i].level = (double)((int)(rng(&s->seed) % (2 * CAL_START + 1)) - CAL_START);
-        s->c[i].step = CAL_STEP0;
+        stair_t *b = &s->c[i];
+        b->side = rng(&s->seed) % 2 ? 1 : -1; /* which edge first, and a dB either way: no pattern to learn */
+        b->level = b->side * CAL_START + (int)(rng(&s->seed) % 3) - 1;
+        b->last = NONE, b->same = NAN;
     }
     s->cur = -1;
     next_cmp(s);
 }
 
+static double in_range(double l) { return fmax(CAL_MIN, fmin(CAL_MAX, l)); }
+
+static void settle(stair_t *b, double match) { b->match = match, b->done = 1; }
+
+/* the edge being sought lies at e, or wasn't found (missed): the other one next, or the match */
+static void edge_found(stair_t *b, double e, int missed) {
+    if (b->stage) {
+        /* with one edge alone, the range's end stands for the other */
+        settle(b, b->missed && missed ? NAN : (b->first + e) / 2);
+        return;
+    }
+    b->first = e, b->missed = missed, b->stage = 1, b->side = -b->side, b->last = NONE;
+    /* from clearly past it again; further out when even the range's end wasn't clear */
+    b->level = in_range(missed ? b->side * CAL_LOST : b->same + b->side * CAL_START);
+}
+
+/* a: +1 the test was louder, -1 quieter, 0 the same */
+static void stair_answer(stair_t *b, int a) {
+    ++b->trials, b->quiets += a < 0;
+    if (b->quiets == b->trials && b->level >= CAL_LOST) { /* never anything but quieter */
+        b->lost = 1, settle(b, b->level);
+        return;
+    }
+    if (b->stage == 2) { /* halfway between a louder level and a quieter one, CAL_STEP apart */
+        settle(b, b->level - a * CAL_STEP / 4);
+        return;
+    }
+    int past = a == b->side, turned = b->last != NONE && past != (b->last == b->side);
+    double at = b->level, mid = (at + b->prev) / 2;
+    if (!a && !b->stage && !((b->same - at) * b->side <= 0)) b->same = at; /* NAN at first */
+    if (turned) {
+        if (!b->stage && (past ? b->last : a) == -b->side) /* louder to quieter in one move */
+            b->stage = 2, b->level = mid;
+        else
+            edge_found(b, mid, 0);
+        return;
+    }
+    b->last = a, b->prev = at;
+    b->level = in_range(at + (past ? -b->side : b->side) * CAL_STEP); /* in while clear, out till it is */
+    if (b->level == at) { /* the range's end */
+        if (past || a) settle(b, at); /* louder, or quieter, all the way */
+        else edge_found(b, at, 1);
+    } else if (b->stage && past && (b->level - b->same) * b->side <= 0)
+        edge_found(b, (at + b->same) / 2, 0); /* the next level in is known: past neither edge */
+}
+
 int session_answer(session_t *s, int ans) {
     if (s->cur < 0 || s->c[s->cur].done) return 1;
-    stair_t *b = &s->c[s->cur];
-    int dir;
-    if (ans == ANS_SAME) { /* the match: a turn where it is, and the comparison is done */
-        b->rev[b->nrev++] = b->level;
-        b->done = 1;
-        ++b->trials, ++s->answers;
-        for (int i = 0; i < CAL_CMPS; ++i)
-            if (!s->c[i].done) return next_cmp(s), 0;
-        return 1;
-    } else {
-        dir = ans == ANS_LOUDER ? -1 : 1;
-        if (b->dir && dir != b->dir) { /* a turn: the crossing lies between the last two levels */
-            b->rev[b->nrev++] = (b->level + b->prev) / 2;
-            b->step = fmax(CAL_STEP_MIN, b->step / 2);
-        }
-    }
-    b->dir = dir, b->prev = b->level;
-    b->level = fmax(CAL_MIN, fmin(CAL_MAX, b->level + dir * b->step));
-    ++b->trials, ++s->answers;
-    if (b->nrev >= CAL_REVERSALS || b->trials >= CAL_TRIALS) b->done = 1;
+    stair_answer(&s->c[s->cur], ans == ANS_LOUDER ? 1 : ans == ANS_QUIETER ? -1 : 0);
+    ++s->answers;
     for (int i = 0; i < CAL_CMPS; ++i)
         if (!s->c[i].done) return next_cmp(s), 0;
     return 1;
 }
 
-double session_diff(const session_t *s, int c) {
-    const stair_t *b = &s->c[c];
-    if (!b->nrev) return b->level; /* never turned: against an end of the range */
-    int from = b->nrev > CAL_USED ? b->nrev - CAL_USED : 0;
-    double sum = 0;
-    for (int i = from; i < b->nrev; ++i) sum += b->rev[i];
-    return sum / (b->nrev - from);
-}
+double session_diff(const session_t *s, int c) { return s->c[c].match; }
 
 double session_progress(const session_t *s) {
     double p = 0;
     for (int i = 0; i < CAL_CMPS; ++i) {
         const stair_t *b = &s->c[i];
-        p += b->done ? 1 : fmax((double)b->nrev / CAL_REVERSALS, (double)b->trials / CAL_TRIALS);
+        p += b->done ? 1 : fmin(0.9, b->trials / 5.0); /* about 5 answers each */
     }
     return p / CAL_CMPS;
 }
 
 unsigned session_unheard(const session_t *s) {
-    unsigned u = 0;
-    for (int c = 0; c < CAL_CMPS; ++c)
-        if (s->c[c].done && !s->c[c].nrev && s->c[c].dir > 0) u |= 1u << CAL_CMP[c].test;
-    return u;
+    unsigned lost = 0, judged = 0;
+    for (int c = 0; c < CAL_CMPS; ++c) {
+        if (s->c[c].lost) lost |= 1u << CAL_CMP[c].test;
+        if (!isnan(s->c[c].match)) judged |= 1u << CAL_CMP[c].test;
+    }
+    return lost | (~judged & ((1u << CAL_BANDS) - 1));
 }
 
 void session_solve(const double *d, unsigned unheard, double m[CAL_BANDS]) {
@@ -181,7 +208,7 @@ void session_solve(const double *d, unsigned unheard, double m[CAL_BANDS]) {
     for (int c = 0; c < CAL_CMPS; ++c) {
         int t = CAL_CMP[c].test, v = CAL_CMP[c].against;
         double w = CAL_CMP[c].weight;
-        if (unheard >> t & 1 || (v >= 0 && unheard >> v & 1)) continue;
+        if (isnan(d[c]) || unheard >> t & 1 || (v >= 0 && unheard >> v & 1)) continue;
         a[t][t] += w, a[t][CAL_BANDS] += w * d[c];
         if (v >= 0) a[v][v] += w, a[t][v] -= w, a[v][t] -= w, a[v][CAL_BANDS] -= w * d[c];
     }
