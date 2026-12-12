@@ -183,8 +183,21 @@ int profile_new(const char *name_in, char *made, size_t n) {
     return 1;
 }
 
+/* a profile's folder moved from one name to another; a change of case alone goes by profiles/.renaming,
+ * FAT taking the two names for one */
+static int move_profile(const char *from, const char *to) {
+    char a[PATH_N], b[PATH_N], mid[PATH_N];
+    prof_path(from, 0, a, sizeof a), prof_path(to, 0, b, sizeof b);
+    if (strcasecmp(from, to)) return !rename(a, b);
+    snprintf(mid, sizeof mid, "%s/profiles/.renaming", app_dir);
+    if (rename(a, mid)) return 0;
+    if (!rename(mid, b)) return 1;
+    if (rename(mid, a)) LOG("store: profile %s left in %s: can't move it back", from, mid);
+    return 0;
+}
+
 int profile_rename(const char *old, const char *name_in, char *made, size_t n) {
-    char name[PROFILE_NAME + 8], from[PATH_N], to[PATH_N], mid[PATH_N];
+    char name[PROFILE_NAME + 8];
     prof_t cur;
     if (!exists(old)) return 0;
     if (!profile_clean_name(name_in, name, sizeof name)) return -2;
@@ -192,12 +205,13 @@ int profile_rename(const char *old, const char *name_in, char *made, size_t n) {
     profile_active(&cur);
     int ok = 1;
     if (strcmp(old, name)) {
-        prof_path(old, 0, from, sizeof from), prof_path(name, 0, to, sizeof to);
-        /* a change of case alone goes by another name first: FAT takes the two for one */
-        snprintf(mid, sizeof mid, "%s/profiles/.renaming", app_dir);
-        ok = !strcasecmp(old, name) ? !rename(from, mid) && (!rename(mid, to) || (rename(mid, from), 0))
-                                    : !rename(from, to);
-        if (ok && !strcmp(cur.name, old)) set_active(name);
+        ok = move_profile(old, name);
+        /* the one in use must follow its folder; when the card can't take that, the folder goes back (no room
+         * needed) and the card is full */
+        if (ok && !strcmp(cur.name, old) && !set_active(name)) {
+            ok = 0;
+            if (!move_profile(name, old)) LOG("store: profile %s not moved back to %s", name, old);
+        }
     }
     LOG("store: profile %s %s %s", old, ok ? "renamed" : "not renamed: can't", name);
     if (ok && made) snprintf(made, n, "%s", name);

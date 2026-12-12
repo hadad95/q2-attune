@@ -1030,6 +1030,14 @@ static void check_player_pause(void) {
     snprintf(path, sizeof path, "%s/q2-player", dir), unlink(path);
 }
 
+static int listed(const char *name) { /* a profile's name is in the list */
+    prof_t l[PROFILES_MAX];
+    int n = profile_list(l, PROFILES_MAX);
+    for (int i = 0; i < n; ++i)
+        if (!strcmp(l[i].name, name)) return 1;
+    return 0;
+}
+
 /* Profiles: the old single files taken into "Default", new, rename, use, delete, the page. */
 static void check_profiles(void) {
     char app[PATH_N], path[PATH_N + 64], name[64], *s;
@@ -1091,6 +1099,39 @@ static void check_profiles(void) {
     CHECK(profile_active(&p) && !strcmp(p.name, "Default"));
     snprintf(path, sizeof path, "%s/profiles/.renaming", app);
     CHECK(access(path, 0)); /* nothing left mid-way */
+    /* a full card: profile.txt can't be written (a directory sits where its .new goes), so the one in use
+     * can't take a new name; its folder goes back and the rename fails. One not in use still renames. */
+    double za[SLIDERS] = { 0 };
+    CHECK(profile_new("Aria", made, sizeof made) == 1 && !strcmp(made, "Aria"));
+    za[2] = -6;
+    CHECK(tuning_save(za));
+    CHECK(profile_new("Zero", made, sizeof made) == 1 && !strcmp(made, "Zero"));
+    za[2] = 3;
+    CHECK(tuning_save(za));
+    snprintf(path, sizeof path, "%s/profile.txt.new", app);
+    CHECK(mkdir(path, 0755) == 0);
+    snprintf(path, sizeof path, "%s/profile.txt.new/x", app);
+    CHECK(file_put(path, "x", 1, 0));
+    CHECK(profile_rename("Zero", "Zero Red", made, sizeof made) == 0);
+    CHECK(profile_active(&p) && !strcmp(p.name, "Zero") && (tuning_load(v), v[2] == 3));
+    CHECK(listed("Zero") && !listed("Zero Red"));
+    CHECK(profile_rename("Zero", "ZERO", made, sizeof made) == 0);
+    CHECK(listed("Zero") && !listed("ZERO") && profile_active(&p) && !strcmp(p.name, "Zero"));
+    snprintf(path, sizeof path, "%s/profiles/.renaming", app);
+    CHECK(access(path, 0)); /* the case-only way back left nothing behind */
+    CHECK(profile_rename("Aria", "Aria Blue", made, sizeof made) == 1 && !strcmp(made, "Aria Blue"));
+    CHECK(listed("Aria Blue") && !listed("Aria") && profile_active(&p) && !strcmp(p.name, "Zero") && (tuning_load(v), v[2] == 3));
+    /* the card has room again: both renames of Zero go through, and it stays in use with its sliders */
+    snprintf(path, sizeof path, "%s/profile.txt.new/x", app);
+    unlink(path);
+    snprintf(path, sizeof path, "%s/profile.txt.new", app);
+    CHECK(rmdir(path) == 0);
+    CHECK(profile_rename("Zero", "ZERO", made, sizeof made) == 1 && !strcmp(made, "ZERO"));
+    CHECK(profile_rename("ZERO", "Zero Red", made, sizeof made) == 1 && !strcmp(made, "Zero Red"));
+    CHECK(profile_active(&p) && !strcmp(p.name, "Zero Red") && (tuning_load(v), v[2] == 3));
+    /* clean up: Default in use again, Aria and Zero gone */
+    CHECK(profile_use("Default") && profile_delete("Zero Red") && profile_delete("Aria Blue"));
+    CHECK(profile_active(&p) && !strcmp(p.name, "Default") && !listed("Zero Red") && !listed("Aria Blue"));
     /* the page: the Profile row, then its level, each row naming its profile */
     reset_eq();
     put("q2-addon.caps", "eq screen audio2 volume player field fieldtext\n");
