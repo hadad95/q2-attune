@@ -111,6 +111,9 @@ int profile_clean_name(const char *in, char *out, size_t n);
 int profile_new(const char *name, char *made, size_t n);
 int profile_rename(const char *old, const char *name, char *made, size_t n); /* 1; 0 can't; -2 empty */
 int profile_delete(const char *name); /* not the last one; another in use if it was */
+/* After a power cut: a profile folder left mid-rename is put back under its name, and a
+ * calib.txt.next left by a save is finished or removed. Logs each. Not while a run is up (run_held), which may be saving. */
+void store_recover(void);
 
 void tuning_load(double v[SLIDERS]);            /* all 0 when there is no file */
 int tuning_save(const double v[SLIDERS]);       /* 1 when written */

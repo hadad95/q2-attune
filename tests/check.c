@@ -3,6 +3,8 @@
 #include "attune.h"
 #include "screen.h"
 #include "sound.h"
+#include <dirent.h>
+#include <fcntl.h>
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
@@ -1135,7 +1137,7 @@ static void check_profiles(void) {
     CHECK(profile_active(&p) && !strcmp(p.name, "default") && (tuning_load(v), v[SLIDERS - 1] == 2));
     CHECK(profile_rename("default", "Default", 0, 0) == 1 && profile_rename("Default", " . ", 0, 0) == -2);
     CHECK(profile_active(&p) && !strcmp(p.name, "Default"));
-    snprintf(path, sizeof path, "%s/profiles/.renaming", app);
+    snprintf(path, sizeof path, "%s/profiles/.renaming-Default", app);
     CHECK(access(path, 0)); /* nothing left mid-way */
     /* a full card: profile.txt can't be written (a directory sits where its .new goes), so the one in use
      * can't take a new name; its folder goes back and the rename fails. One not in use still renames. */
@@ -1155,7 +1157,7 @@ static void check_profiles(void) {
     CHECK(listed("Zero") && !listed("Zero Red"));
     CHECK(profile_rename("Zero", "ZERO", made, sizeof made) == 0);
     CHECK(listed("Zero") && !listed("ZERO") && profile_active(&p) && !strcmp(p.name, "Zero"));
-    snprintf(path, sizeof path, "%s/profiles/.renaming", app);
+    snprintf(path, sizeof path, "%s/profiles/.renaming-ZERO", app);
     CHECK(access(path, 0)); /* the case-only way back left nothing behind */
     CHECK(profile_rename("Aria", "Aria Blue", made, sizeof made) == 1 && !strcmp(made, "Aria Blue"));
     CHECK(listed("Aria Blue") && !listed("Aria") && profile_active(&p) && !strcmp(p.name, "Zero") && (tuning_load(v), v[2] == 3));
@@ -1529,6 +1531,213 @@ static void check_eq_keep(void) {
     paths_init(dir);
 }
 
+/* ---- Power cuts: rename() ends the process just before its cut_at'th call, when set; the checks
+ * fork a child for each cut. Otherwise it is the real rename. This one takes over libc's for
+ * store.c and common.c too, so their renames are the ones cut. */
+#define CUT_EXIT 77
+static int cut_at, calls;
+int rename(const char *a, const char *b) {
+    if (cut_at && ++calls == cut_at) _exit(CUT_EXIT);
+    return renameat(AT_FDCWD, a, AT_FDCWD, b);
+}
+
+typedef int (*op_t)(void *);
+
+/* op in a forked child, cut before its cut'th rename (0: not cut). Its exit status: 0 when op ran
+ * to its end and returned 1, 3 when it returned 0, CUT_EXIT when cut, -1 when the child died
+ * otherwise. */
+static int in_child(int cut, op_t op, void *arg) {
+    fflush(stdout), fflush(stderr);
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (!pid) {
+        cut_at = cut, calls = 0;
+        _exit(op(arg) ? 0 : 3);
+    }
+    int st = 0;
+    if (waitpid(pid, &st, 0) != pid || !WIFEXITED(st)) return -1;
+    return WEXITSTATUS(st);
+}
+
+static const double OLD_M[CAL_BANDS] = { 0, -2, -6, -3, 0, 1, 4, 2, 0, -1.5 };
+static const double NEW_M[CAL_BANDS] = { 0, -1, -4, -5, 0, 2, 3, 1, 0, -2.5 };
+#define OLD_STRENGTH 60
+#define NEW_STRENGTH 30
+
+static void make_cal(calib_t *c, const double m[CAL_BANDS], int strength) {
+    memset(c, 0, sizeof *c);
+    memcpy(c->match, m, sizeof(double) * CAL_BANDS);
+    c->have = 1, c->strength = strength;
+}
+
+/* the active profile's calibration is m at strength */
+static int cal_is(const double m[CAL_BANDS], int strength) {
+    calib_t d;
+    return calib_load(&d) && d.have && d.strength == strength && !memcmp(d.match, m, sizeof(double) * CAL_BANDS);
+}
+
+/* 1 when profiles/ holds an entry named .renaming or .renaming-<rest> */
+static int renaming_left(const char *app) {
+    char p[PATH_N];
+    snprintf(p, sizeof p, "%s/profiles", app);
+    DIR *d = opendir(p);
+    int left = 0;
+    for (struct dirent *de; d && (de = readdir(d));) left |= !strncmp(de->d_name, ".renaming", 9);
+    if (d) closedir(d);
+    return left;
+}
+
+/* a fresh app folder, dir/recover/.attune, in use; nothing in it yet */
+static void fresh_app(char *app, size_t n) {
+    char cmd[PATH_N + 32], path[PATH_N];
+    snprintf(cmd, sizeof cmd, "rm -rf '%s/recover'", dir);
+    CHECK(!system(cmd));
+    snprintf(path, sizeof path, "%s/recover", dir);
+    CHECK(!mkdir(path, 0755));
+    snprintf(app, n, "%s/.attune", path);
+    CHECK(!mkdir(app, 0755));
+    paths_init(app);
+}
+
+static int op_save(void *arg) { return calib_save(arg, 1); }
+static int op_case(void *arg) { return profile_rename("zero", "Zero", arg, 64) == 1; }
+
+/* A fresh calibration saved over the one in use (old: there is one), cut before each rename in
+ * turn. After store_recover the old one or the new one is there, never none, and no calib.txt.next
+ * is left. After a Reset, a further store_recover brings nothing back. */
+static void cut_save(int old) {
+    char app[PATH_N], path[2 * PATH_N], next[2 * PATH_N], made[64];
+    calib_t oldc, newc, d;
+    make_cal(&oldc, OLD_M, OLD_STRENGTH), make_cal(&newc, NEW_M, NEW_STRENGTH);
+    int done = 0, cuts = 0;
+    for (int cut = 1; cut <= 4 && !done; ++cut) {
+        fresh_app(app, sizeof app);
+        CHECK(profile_new("Default", made, sizeof made) == 1);
+        snprintf(path, sizeof path, "%s/profiles/Default/calib.txt", app);
+        snprintf(next, sizeof next, "%s/profiles/Default/calib.txt.next", app);
+        if (old) CHECK(calib_save(&oldc, 1));
+        int code = in_child(cut, op_save, &newc);
+        if (code == 0) {
+            done = 1;
+            CHECK(cal_is(NEW_M, NEW_STRENGTH) && access(next, F_OK) != 0);
+        } else if (code == CUT_EXIT) {
+            ++cuts;
+            store_recover();
+            /* 1: calib.txt.next not whole yet; 2: whole, the old one not moved; 3: moved */
+            if (cut == 3 || (cut == 2 && !old)) CHECK(cal_is(NEW_M, NEW_STRENGTH));
+            else if (old) CHECK(cal_is(OLD_M, OLD_STRENGTH));
+            else CHECK(!calib_load(&d));
+            CHECK(access(next, F_OK) != 0);
+            if (cal_is(OLD_M, OLD_STRENGTH) || cal_is(NEW_M, NEW_STRENGTH)) {
+                CHECK(calib_reset());
+                store_recover();
+                CHECK(!calib_load(&d) && access(path, F_OK) != 0);
+            }
+        } else
+            CHECK(code == CUT_EXIT);
+    }
+    CHECK(done && cuts == 3);
+}
+
+/* profile "zero" in use with a calibration, renamed to "Zero", cut before each rename in turn.
+ * After store_recover one profile is named zero or Zero, it is the one in use, its calibration
+ * loads, nothing .renaming is left, and a change of case works again. */
+static void cut_case(void) {
+    char app[PATH_N], made[64];
+    calib_t c;
+    prof_t p, l[PROFILES_MAX];
+    make_cal(&c, OLD_M, OLD_STRENGTH);
+    int done = 0, cuts = 0;
+    for (int cut = 1; cut <= 4 && !done; ++cut) {
+        fresh_app(app, sizeof app);
+        CHECK(profile_new("zero", made, sizeof made) == 1 && !strcmp(made, "zero"));
+        CHECK(calib_save(&c, 1));
+        int code = in_child(cut, op_case, made);
+        if (code == 0) {
+            done = 1;
+            CHECK(profile_active(&p) && !strcmp(p.name, "Zero") && cal_is(OLD_M, OLD_STRENGTH));
+        } else if (code == CUT_EXIT) {
+            ++cuts;
+            store_recover();
+            int count = profile_list(l, PROFILES_MAX), named = 0;
+            for (int i = 0; i < count; ++i) named += !strcasecmp(l[i].name, "zero");
+            CHECK(count == 1 && named == 1);
+            CHECK(profile_active(&p) && !strcasecmp(p.name, "zero") && cal_is(OLD_M, OLD_STRENGTH));
+            CHECK(!renaming_left(app));
+            CHECK(profile_rename(p.name, !strcmp(p.name, "zero") ? "Zero" : "zero", made, sizeof made) == 1);
+            CHECK(profile_active(&p) && !strcasecmp(p.name, "zero") && cal_is(OLD_M, OLD_STRENGTH));
+        } else
+            CHECK(code == CUT_EXIT);
+    }
+    CHECK(done && cuts == 3);
+}
+
+/* the store_recover cases that need no cut: an old-style .renaming, a .renaming-<name> for a name
+ * taken, a calib.txt.next that isn't whole, nothing to recover, and no profiles folder */
+static void check_recover_cases(void) {
+    char app[PATH_N], path[2 * PATH_N], path2[2 * PATH_N], made[64], prof_txt[2 * PATH_N];
+    char *before, *after, *again, *again2;
+    calib_t c, d;
+    make_cal(&c, NEW_M, NEW_STRENGTH);
+
+    /* a folder left as the old .renaming: Recovered, its calibration with it */
+    fresh_app(app, sizeof app);
+    CHECK(profile_new("Zero", made, sizeof made) == 1 && calib_save(&c, 1));
+    snprintf(path, sizeof path, "%s/profiles/Zero", app), snprintf(path2, sizeof path2, "%s/profiles/.renaming", app);
+    CHECK(!rename(path, path2));
+    store_recover();
+    CHECK(listed("Recovered") && !listed("Zero") && !renaming_left(app));
+    CHECK(calib_load_of("Recovered", &d) && d.have && d.strength == NEW_STRENGTH);
+
+    /* .renaming-Zero while a Zero exists: "Zero 2" */
+    fresh_app(app, sizeof app);
+    CHECK(profile_new("Zero", made, sizeof made) == 1);
+    CHECK(profile_new("Other", made, sizeof made) == 1 && calib_save(&c, 1));
+    snprintf(path, sizeof path, "%s/profiles/Other", app), snprintf(path2, sizeof path2, "%s/profiles/.renaming-Zero", app);
+    CHECK(!rename(path, path2));
+    store_recover();
+    CHECK(listed("Zero") && listed("Zero 2") && !listed("Other") && !renaming_left(app));
+    CHECK(calib_load_of("Zero 2", &d) && d.have && d.strength == NEW_STRENGTH);
+
+    /* a calib.txt.next that isn't whole, with no calib.txt: removed, nothing put in its place */
+    fresh_app(app, sizeof app);
+    CHECK(profile_new("Zero", made, sizeof made) == 1);
+    snprintf(path, sizeof path, "%s/profiles/Zero/calib.txt", app), snprintf(path2, sizeof path2, "%s/profiles/Zero/calib.txt.next", app);
+    CHECK(file_put(path2, "junk\n", 5, 0));
+    store_recover();
+    CHECK(access(path2, F_OK) != 0 && access(path, F_OK) != 0);
+
+    /* nothing to recover: the calibration, its one before and profile.txt are unchanged */
+    fresh_app(app, sizeof app);
+    CHECK(profile_new("Zero", made, sizeof made) == 1 && calib_save(&c, 1) && calib_save(&c, 0));
+    snprintf(prof_txt, sizeof prof_txt, "%s/profile.txt", app);
+    snprintf(path, sizeof path, "%s/profiles/Zero/calib.txt", app);
+    before = file_get(path, 0), after = file_get(prof_txt, 0);
+    CHECK(before && after);
+    store_recover();
+    again = file_get(path, 0), again2 = file_get(prof_txt, 0);
+    CHECK(again && !strcmp(before, again) && again2 && !strcmp(after, again2));
+    free(before), free(after), free(again), free(again2);
+
+    /* no profiles folder: nothing made, not even a log line */
+    fresh_app(app, sizeof app);
+    store_recover();
+    snprintf(path, sizeof path, "%s/profiles", app);
+    CHECK(access(path, F_OK) != 0);
+    snprintf(path, sizeof path, "%s/profile.txt", app);
+    CHECK(access(path, F_OK) != 0);
+    snprintf(path, sizeof path, "%s/attune.log", app);
+    CHECK(access(path, F_OK) != 0);
+}
+
+static void check_recover(void) {
+    cut_save(1);
+    cut_save(0);
+    cut_case();
+    check_recover_cases();
+    paths_init(dir);
+}
+
 int main(void) {
     snprintf(dir, sizeof dir, "/tmp/attune-check.XXXXXX");
     if (!mkdtemp(dir)) return perror("mkdtemp"), 1;
@@ -1558,6 +1767,7 @@ int main(void) {
     check_theme();
     check_preview_song();
     check_player_pause();
+    check_recover();
     if (!fails) {
         char cmd[PATH_N];
         snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir);

@@ -101,8 +101,8 @@ int profile_active(prof_t *p) {
     char *s = file_get(path, 0);
     if (s) s[strcspn(s, "\n")] = 0;
     *p = l[0];
-    for (int i = 0; s && i < n; ++i)
-        if (!strcmp(l[i].name, s)) *p = l[i];
+    for (int i = 0; s && i < n; ++i) /* case aside: FAT can't tell names apart by case alone */
+        if (!strcasecmp(l[i].name, s)) *p = l[i];
     free(s);
     return 1;
 }
@@ -183,13 +183,14 @@ int profile_new(const char *name_in, char *made, size_t n) {
     return 1;
 }
 
-/* a profile's folder moved from one name to another; a change of case alone goes by profiles/.renaming,
- * FAT taking the two names for one */
+/* a profile's folder moved from one name to another; a change of case alone goes by
+ * profiles/.renaming-<to>, FAT taking the two names for one. The new name is on the card meanwhile,
+ * so store_recover can finish the move. */
 static int move_profile(const char *from, const char *to) {
     char a[PATH_N], b[PATH_N], mid[PATH_N];
     prof_path(from, 0, a, sizeof a), prof_path(to, 0, b, sizeof b);
     if (strcasecmp(from, to)) return !rename(a, b);
-    snprintf(mid, sizeof mid, "%s/profiles/.renaming", app_dir);
+    snprintf(mid, sizeof mid, "%s/profiles/.renaming-%s", app_dir, to);
     if (rename(a, mid)) return 0;
     if (!rename(mid, b)) return 1;
     if (rename(mid, a)) LOG("store: profile %s left in %s: can't move it back", from, mid);
@@ -522,6 +523,79 @@ int calib_discard(const calib_t *c) {
     int ok = !rename(old, path) || !unlink(path);
     LOG("store: calibration discarded, %s", access(path, 0) ? "none kept" : "the one before back");
     return ok;
+}
+
+/* ---- Recovery after a power cut ------------------------------------------------------------ */
+
+/* The first entry in profiles/ named .renaming or .renaming-<rest>, a folder: its name in out.
+ * 0 when there is none. */
+static int find_renaming(char *out, size_t n) {
+    char dir[PATH_N];
+    struct stat st;
+    int found = 0;
+    snprintf(dir, sizeof dir, "%s/profiles", app_dir);
+    DIR *d = opendir(dir);
+    for (struct dirent *de; d && !found && (de = readdir(d));) {
+        if (strcmp(de->d_name, ".renaming") && strncmp(de->d_name, ".renaming-", 10)) continue;
+        if (!fstatat(dirfd(d), de->d_name, &st, 0) && S_ISDIR(st.st_mode)) snprintf(out, n, "%s", de->d_name), found = 1;
+    }
+    if (d) closedir(d);
+    return found;
+}
+
+/* A folder left mid-rename gets its profile's name, or "Recovered" when its rest is no clean name.
+ * Found one entry at a time, since each rename changes the listing; a failed rename stops the pass. */
+static void recover_folders(void) {
+    char from[PATH_N], to[PATH_N], found[256], name[PROFILE_NAME + 8];
+    while (find_renaming(found, sizeof found)) {
+        int clean = !strncmp(found, ".renaming-", 10) && profile_clean_name(found + 10, name, sizeof name) &&
+                    !strcmp(name, found + 10);
+        if (!clean) snprintf(name, sizeof name, "Recovered");
+        unique(name, sizeof name, 0);
+        prof_path(found, 0, from, sizeof from), prof_path(name, 0, to, sizeof to);
+        if (rename(from, to)) {
+            LOG("store: profile folder %s not recovered", found);
+            return;
+        }
+        LOG("store: profile folder %s recovered as %s", found, name);
+    }
+}
+
+/* A save cut between its renames leaves calib.txt.next, the fresh calibration. Where calib.txt is
+ * in place the save moved nothing, so the leftover goes; where it is not, a whole one takes its
+ * place and one that isn't whole is removed. */
+static void recover_calibs(void) {
+    prof_t l[PROFILES_MAX];
+    int n = profile_list(l, PROFILES_MAX);
+    for (int i = 0; i < n; ++i) {
+        char next[PATH_N], path[PATH_N];
+        struct stat st;
+        calib_t c;
+        prof_path(l[i].name, CALIB_FILE ".next", next, sizeof next);
+        prof_path(l[i].name, CALIB_FILE, path, sizeof path);
+        if (stat(next, &st) || !S_ISREG(st.st_mode)) continue;
+        if (!access(path, F_OK)) {
+            unlink(next);
+            LOG("store: profile %s: calib.txt.next removed, calib.txt is in place", l[i].name);
+        } else if (!calib_read_at(&c, next, 0)) {
+            unlink(next);
+            LOG("store: profile %s: calib.txt.next removed, not whole", l[i].name);
+        } else if (!rename(next, path)) {
+            LOG("store: profile %s: calib.txt.next put back as calib.txt", l[i].name);
+        } else
+            LOG("store: profile %s: calib.txt.next not put back", l[i].name);
+    }
+}
+
+/* Run at the server's start: finishes or undoes what a power cut left between two renames. Logs
+ * each thing done. Makes nothing on a card with no profiles folder. */
+void store_recover(void) {
+    char dir[PATH_N];
+    struct stat st;
+    snprintf(dir, sizeof dir, "%s/profiles", app_dir);
+    if (stat(dir, &st) || !S_ISDIR(st.st_mode)) return;
+    recover_folders();
+    recover_calibs();
 }
 
 /* ---- The preset: the calibration at its strength, then Tuning's sliders ------------------------ */

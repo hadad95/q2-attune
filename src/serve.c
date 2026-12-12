@@ -537,6 +537,7 @@ int serve_main(void) {
     LOG("serve: Attune %s, uid %d, caps: %s", VERSION, (int)getuid(),
         caps ? caps[strcspn(caps, "\n")] = 0, caps : "(no caps file: Q2 Pod too old)");
     free(caps);
+    if (!run_held()) store_recover(); /* not while a Calibrate or Tuning run is up and may be saving */
     if (!missing_cap()) eq_send(&serve_eq, "get"); /* the page's first ask has it ready */
 
     for (long long last = mono_ms(); !quit;) {
