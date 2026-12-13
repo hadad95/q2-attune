@@ -1,5 +1,18 @@
 # Changelog
 
+- **1.2.0**:
+  - Calibrate: each comparison now starts with a clear difference, about 6 dB, and closes in from both sides. The match is the middle of the range that sounds the same to you, so differences too small to hear no longer skew the result. Before, the first **Same** ended a comparison wherever it was. The test takes about 5 minutes.
+  - Calibrate: the highest tone is now 12.5 kHz. Many people can barely hear 16 kHz, so it seemed too quiet and was boosted for the wrong reason. Calibrations you already have still work, without their 16 kHz result: press **Apply** again to update Pod's EQ.
+  - Calibrate: a band where you hear no difference at all is left as it is, and the result screen says so.
+  - Calibrate: **Discard this calibration** keeps the calibration in use when the new one couldn't be saved because the card was full.
+  - Tuning: a WavPack song no longer uses more and more memory, which could run the Q2 out of it within a minute or two.
+  - Tuning: a song that goes from stereo to mono partway no longer crashes it. One that goes from mono to stereo, or changes sample rate, now plays right.
+  - Apply: leaving Tuning or Calibrate straight after **Apply** no longer cancels it.
+  - Apply: with Pod's EQ per Output on, `EQ/before_attune.txt` is no longer replaced by an EQ of Attune's own.
+  - Attune's page still works after a long time in Tuning or Calibrate.
+  - Profiles: a save or a rename cut off by a power loss is repaired the next time Attune starts.
+  - Profiles: renaming the profile in use on a full card no longer switches to another one.
+  - Profiles: adding a long name twice no longer makes a profile you can't open, rename or delete.
 - **1.1.1**:
   - Calibrate: the screen is redrawn only when something on it changes, so the test works the Q2 less. The **Reference** and **Test** lights follow the sound more closely.
   - Tuning: the curve and each step of a slider take about a third of the work to compute. The sound is the same.
