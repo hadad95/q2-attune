@@ -7,9 +7,9 @@
 #define PI 3.14159265358979323846
 
 const double CAL_FC[CAL_BANDS] = { 2000.0, 2519.84, 3174.80, 4000.0, 5039.68,
-                                   6349.60, 8000.0, 10079.37, 12699.21, 16000.0 };
+                                   6349.60, 8000.0, 10079.37, 12699.21 };
 const char *const CAL_NAME[CAL_BANDS] = { "2 kHz", "2.5 kHz", "3.15 kHz", "4 kHz", "5 kHz",
-                                          "6.3 kHz", "8 kHz", "10 kHz", "12.5 kHz", "16 kHz" };
+                                          "6.3 kHz", "8 kHz", "10 kHz", "12.5 kHz" };
 
 static unsigned rng(unsigned *s) { /* xorshift32 */
     unsigned x = *s ? *s : 0x9e3779b9u;
@@ -96,8 +96,8 @@ int tones_phase(int kind, long long ms, int *next) {
 const cmp_t CAL_CMP[CAL_CMPS] = {
     { 0, -1, 1 }, /* 2 kHz against 1 kHz: an octave */
     { 1, 0, 1 },  { 2, 1, 1 }, { 3, 2, 1 }, { 4, 3, 1 }, { 5, 4, 1 },
-    { 6, 5, 1 },  { 7, 6, 1 }, { 8, 7, 1 }, { 9, 8, 1 }, /* neighbours */
-    { 3, -1, 0.5 }, { 6, -1, 0.5 }, { 9, -1, 0.5 }, /* 4, 8 and 16 kHz against 1 kHz */
+    { 6, 5, 1 },  { 7, 6, 1 }, { 8, 7, 1 }, /* neighbours */
+    { 3, -1, 0.5 }, { 6, -1, 0.5 }, { 7, -1, 0.5 }, /* 4, 8 and 10 kHz against 1 kHz */
 };
 
 static void next_cmp(session_t *s) {
@@ -241,7 +241,7 @@ void session_solve(const double *d, unsigned unheard, double m[CAL_BANDS]) {
 /* ---- The fit ------------------------------------------------------------------------------- */
 
 double calib_target(const calib_t *c, double f) {
-    double x = log2(f / CAL_REF_HZ) * 3; /* third octaves above 1 kHz: the centres at 3 to 12 */
+    double x = log2(f / CAL_REF_HZ) * 3; /* third octaves above 1 kHz: the centres at 3 to 11 */
     if (x <= 0) return 0;
     if (x < 3) return c->corr[0] * x / 3;
     if (x >= 3 + CAL_BANDS - 1) return c->corr[CAL_BANDS - 1];
@@ -250,10 +250,10 @@ double calib_target(const calib_t *c, double f) {
     return c->corr[i] + (c->corr[i + 1] - c->corr[i]) * t;
 }
 
-/* the fit's grid: twelfth octaves from 1 kHz to 16 kHz, the last band (nothing is known past it),
+/* the fit's grid: twelfth octaves from 1 kHz to 12.5 kHz, the last band (nothing is known past it),
  * at 48 kHz (Q2 Pod's EQ runs at the song's rate; 44.1 and 48 kHz differ by under 0.1 dB up to
  * there for these filters); misses under the answers' own step are left */
-#define GRID 49
+#define GRID 45
 #define FIT_RATE 48000.0
 #define FIT_TOL 0.5
 static double grid_f(int k) { return CAL_REF_HZ * pow(2, k / 12.0); }
@@ -328,7 +328,7 @@ void calib_fit(calib_t *c) {
     response(c, resp);
     c->err = 0;
     for (int k = 0; k < GRID; ++k)
-        if (grid_f(k) >= 1600 && grid_f(k) <= 16000) c->err = fmax(c->err, fabs(tgt[k] - resp[k]));
+        if (grid_f(k) >= 1600) c->err = fmax(c->err, fabs(tgt[k] - resp[k]));
 }
 
 void calib_bands(const calib_t *c, int strength, preset_t *p, int keep) {

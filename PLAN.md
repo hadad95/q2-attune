@@ -95,15 +95,15 @@ Signals, generated in the app:
 - The reference plays at −18 dBFS RMS, loud enough to judge at a normal listening volume (−30 dBFS first proved too quiet). The test band ranges from −12 to +12 dB around it, and every sample stays within −0.5 dBFS (the tone's peak is at most 1.85 times its RMS).
 
 Bands:
-- Phase 1 covers the treble: 2, 2.5, 3.15, 4, 5, 6.3, 8, 10, 12.5 and 16 kHz, where fit and insertion depth vary most.
+- Phase 1 covers the treble: 2, 2.5, 3.15, 4, 5, 6.3, 8, 10 and 12.5 kHz, where fit and insertion depth vary most. 16 kHz was dropped: the user could barely hear it, so it was judged quieter however well the IEM played it, and became a boost. A `calib.txt` from before still loads, its 16 kHz left out.
 - The reference is a 1 kHz band at a fixed level.
 - Bass and mids can come later as an option.
 
-Comparisons (13), so that no judgement spans more than an octave except a few anchors:
-- Each band against its neighbour below (2.5 kHz against 2 kHz, … 16 kHz against 12.5 kHz), and 2 kHz against the 1 kHz reference: easy judgements, a third of an octave apart.
-- 4, 8 and 16 kHz against 1 kHz as well, so the chain of neighbours can't drift. These count half in the solve, being harder judgements.
-- Each band's match against 1 kHz is solved from all 13 results together by weighted least squares, so one misjudged comparison is outvoted rather than carried up the chain.
-- A band the listener can't hear (common at 16 kHz, with age or with IEMs that roll off) is answered "quieter" every time: its comparison climbs to +9 dB or more without any other answer. It's marked **not heard**, its comparisons are left out of the solve, and it stays at 0 dB, uncorrected. Otherwise it would become a boost of up to +6 dB, and the Auto preamp would turn the whole song down by as much. The result screen names it ("16 kHz couldn't be judged: left as it is"), and `calib.txt` keeps it (`unheard=16000`). A real dip of 9 dB or more at a band looks the same, and is left uncorrected too.
+Comparisons (12), so that no judgement spans more than an octave except a few anchors:
+- Each band against its neighbour below (2.5 kHz against 2 kHz, … 12.5 kHz against 10 kHz), and 2 kHz against the 1 kHz reference: easy judgements, a third of an octave apart.
+- 4, 8 and 10 kHz against 1 kHz as well, so the chain of neighbours can't drift (10 rather than 12.5 kHz: as close in simulation, and easier to hear). These count half in the solve, being harder judgements.
+- Each band's match against 1 kHz is solved from all 12 results together by weighted least squares, so one misjudged comparison is outvoted rather than carried up the chain.
+- A band the listener can't hear (with age, or with IEMs that roll off) is answered "quieter" every time: its comparison climbs to +9 dB or more without any other answer. It's marked **not heard**, its comparisons are left out of the solve, and it stays at 0 dB, uncorrected. Otherwise it would become a boost of up to +6 dB, and the Auto preamp would turn the whole song down by as much. The result screen names it ("12.5 kHz couldn't be judged: left as it is"), and `calib.txt` keeps it (`unheard=12699`). A real dip of 9 dB or more at a band looks the same, and is left uncorrected too.
 
 Each trial:
 - Each comparison plays once by itself, half a second after the test starts or the last answer: what it's against at the reference level, a 150 ms gap, then the test band. Play/Pause replays it. Lights show which is sounding. Nothing plays on the first screen until asked.
@@ -111,14 +111,14 @@ Each trial:
 - Each comparison looks for two edges: where the test stops sounding louder, and where it stops sounding quieter. The match is their middle. It starts about 6 dB out (5 to 7) on a random side and moves in by 3 dB while the answer stays clear, or out by 3 dB until it is; the edge is halfway between the two levels where the answer changed. Then the same from the other side. When one move goes straight from louder to quieter, both edges are in it, and one more answer halfway settles it. No level is shown.
 - Why not end on "Same", as before (and as AudioDore's "Equal" does): differences of a few dB can be too small to hear, so the first "Same" came at whatever level the comparison happened to start at, and "Same" to everything gave a random EQ. The middle of the edges doesn't depend on how wide "Same" is.
 - A comparison with no difference heard even 12 dB either way is left out, and a band with no other comparison stays at 0 dB, like one not heard.
-- The comparisons are interleaved at random, never the same one twice running while others remain. About 60 to 65 answers in all, about 5 minutes.
-- How close it gets, in simulation (`make check`), with a listener whose every answer is off by a random amount (a normal spread, 1.5 dB standard deviation): about 61 answers, 1.2 dB typical error a band, the session's worst band about 2 dB off. With steadier answers (1 dB), about 0.9 dB a band whether "Same" covers 0.75 dB or 4 dB; ending on "Same" went from 0.9 to 2.5 dB over that range. The listener, not the rules, sets the limit.
+- The comparisons are interleaved at random, never the same one twice running while others remain. About 55 to 60 answers in all, about 5 minutes.
+- How close it gets, in simulation (`make check`), with a listener whose every answer is off by a random amount (a normal spread, 1.5 dB standard deviation): about 57 answers, 1.2 dB typical error a band, the session's worst band about 2 dB off. With steadier answers (1 dB), about 0.9 dB a band whether "Same" covers 0.75 dB or 4 dB; ending on "Same" went from 0.9 to 2.5 dB over that range. The listener, not the rules, sets the limit.
 - On the first screen, Play/Pause (or the row) plays the reference alone, and `<` and `>` set the Q2's volume (with a volume box on screen); the volume stays as it is during the test, and is put back to what it was when Calibrate opened before the sound goes back, so the music doesn't return at the tones' level.
 
 Turning answers into EQ:
 - Each band's match is an offset. A band that sounds too loud gets cut.
 - Smooth across neighbouring bands (1-2-1), halve boosts (prefer cuts), and cap the correction at ±6 dB.
-- Fit at most 8 PK filters to the smoothed curve from 1 to 16 kHz, greedily, to within 0.5 dB, verified by computing the filters' combined response.
+- Fit at most 8 PK filters to the smoothed curve from 1 to 12.5 kHz, greedily, to within 0.5 dB, verified by computing the filters' combined response.
 - Stored as `calib.txt` in `.attune/` (the answers and the strength; the filters are fitted again when it's read). The calibration before it stays as `calib.txt.1`, for the result's comparison and for Discard.
 - Preamp stays Auto.
 

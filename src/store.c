@@ -489,7 +489,7 @@ int calib_save(calib_t *c, int fresh) {
     size_t n = (size_t)snprintf(text, sizeof text, "date=%s\nstrength=%d\n", c->date, c->strength);
     for (int i = 0; i < CAL_BANDS; ++i)
         n += (size_t)snprintf(text + n, sizeof text - n, "match%.0f=%g\n", round(CAL_FC[i]), c->match[i]);
-    /* the bands not heard, by their centres: "unheard=16000" */
+    /* the bands not heard, by their centres: "unheard=12699" */
     for (int i = 0, first = 1; i < CAL_BANDS; ++i)
         if (c->unheard >> i & 1)
             n += (size_t)snprintf(text + n, sizeof text - n, "%s%.0f", first ? "unheard=" : ",", round(CAL_FC[i])), first = 0;

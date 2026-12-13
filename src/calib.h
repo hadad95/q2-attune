@@ -4,9 +4,10 @@
 #define CALIB_H
 #include "dsp.h"
 
-/* ---- The bands: third octaves from 2 to 16 kHz, matched against 1 kHz --------------------- */
+/* ---- The bands: third octaves from 2 to 12.5 kHz, matched against 1 kHz ------------------- */
 
-#define CAL_BANDS 10
+/* none at 16 kHz: many can barely hear it, and a tone that faint is always judged quieter */
+#define CAL_BANDS 9
 extern const double CAL_FC[CAL_BANDS];         /* exact centres, 1000 * 2^(k/3) */
 extern const char *const CAL_NAME[CAL_BANDS];  /* their nominal names, "2 kHz", "2.5 kHz" */
 #define CAL_REF_HZ 1000.0
@@ -61,9 +62,9 @@ int tones_phase(int kind, long long ms, int *next);
 /* ---- The session: a staircase per comparison, the comparisons interleaved, then solved ---- */
 
 /* Each band against its neighbour below (an easy judgement, a third of an octave apart), 2 kHz
- * against 1 kHz, and 4, 8 and 16 kHz against 1 kHz too, so the chain of neighbours can't drift:
+ * against 1 kHz, and 4, 8 and 10 kHz against 1 kHz too, so the chain of neighbours can't drift:
  * calib.c solves the bands' matches from all of them together. */
-#define CAL_CMPS 13
+#define CAL_CMPS 12
 typedef struct {
     int test, against;  /* bands; against -1: the 1 kHz reference */
     double weight;      /* in the solve: a far comparison is the harder judgement */
@@ -128,7 +129,7 @@ typedef struct {
     double corr[CAL_BANDS];    /* the correction at each centre, at 100% (calib_fit) */
     int nf;
     band_t f[CAL_FILTERS];     /* the fitted filters, at 100% */
-    double err;                /* the fit's largest miss over 1.6 to 16 kHz, dB */
+    double err;                /* the fit's largest miss over 1.6 to 12.5 kHz, dB */
     int saved;                 /* it is on the card: calib.txt is this one */
 } calib_t;
 

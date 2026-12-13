@@ -260,7 +260,7 @@ static void draw_result(void) {
         snprintf(sub, sizeof sub, "No differences heard: nothing to correct");
     else if (left > 3)
         snprintf(sub, sizeof sub, "%d bands couldn't be judged: left as they are", left);
-    else if (left) { /* "16 kHz couldn't be judged: left as it is"; with more, their names */
+    else if (left) { /* "12.5 kHz couldn't be judged: left as it is"; with more, their names */
         size_t n = 0;
         for (int i = 0; i < CAL_BANDS; ++i)
             if (cs.res.unheard >> i & 1)

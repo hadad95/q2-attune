@@ -641,7 +641,7 @@ static void check_phases(void) {
 }
 
 static void check_session(void) {
-    static const double M[CAL_BANDS] = { 0, -2.5, -6, -3, 0.5, 1, 4, 2, -5.5, -1 };
+    static const double M[CAL_BANDS] = { 0, -2.5, -6, -3, 0.5, 1, 4, 2, -5.5 };
     session_t s;
     double got[CAL_BANDS];
     session_init(&s, 12345);
@@ -724,7 +724,7 @@ static void check_session(void) {
     for (int i = 0; i < CAL_BANDS; ++i) CHECK_QUIET(NEAR(got[i], M[i], 1e-9));
     /* a band the listener can't hear: its comparisons "quieter" every time, never turned; it's
      * marked, left at 0 and out of the solve, and the rest come out as before */
-    for (int gone = 9; gone >= 1; gone -= 8) { /* 16 kHz, the chain's end; 2.5 kHz, a link in it */
+    for (int gone = 8; gone >= 1; gone -= 7) { /* 12.5 kHz, the chain's end; 2.5 kHz, a link in it */
         int k = 0, done = 0;
         session_init(&s, 77);
         while (!done && k++ < 600)
@@ -742,11 +742,11 @@ static void check_session(void) {
     }
     /* the fit leaves it at 0 and its neighbours unpulled; saved and read back */
     {
-        calib_t a = { .have = 1, .strength = 100, .unheard = 1u << 9 }, b = { .have = 1, .strength = 100 };
-        memcpy(a.match, M, sizeof M), a.match[9] = 0;
-        memcpy(b.match, M, sizeof M), b.match[9] = M[8]; /* as if 16 kHz matched 12.5 kHz */
+        calib_t a = { .have = 1, .strength = 100, .unheard = 1u << 8 }, b = { .have = 1, .strength = 100 };
+        memcpy(a.match, M, sizeof M), a.match[8] = 0;
+        memcpy(b.match, M, sizeof M), b.match[8] = M[7]; /* as if 12.5 kHz matched 10 kHz */
         calib_fit(&a), calib_fit(&b);
-        CHECK(a.corr[9] == 0 && NEAR(a.corr[8], b.corr[8], 1e-9));
+        CHECK(a.corr[8] == 0 && NEAR(a.corr[7], b.corr[7], 1e-9));
     }
     /* one comparison's answers, from 6 dB out on either side: its levels and its match */
     static const struct { const char *ans; double level[8], match; } WAY[] = {
@@ -800,7 +800,7 @@ static void check_fit(void) {
     calib_fit(&c);
     CHECK(c.nf == 0 && c.err < 0.01);
     /* a peak too loud at 3.15 kHz and a dip at 8 kHz */
-    static const double M[CAL_BANDS] = { 0, -2, -6, -3, 0, 1, 4, 2, 0, -1 };
+    static const double M[CAL_BANDS] = { 0, -2, -6, -3, 0, 1, 4, 2, -1 };
     memcpy(c.match, M, sizeof M);
     calib_fit(&c);
     CHECK(c.corr[2] < -3 && c.corr[2] >= -CAL_CAP); /* cut, smoothed */
@@ -815,7 +815,7 @@ static void check_fit(void) {
     for (int i = 0; i < CAL_BANDS; ++i) CHECK_QUIET(c.corr[i] == -CAL_CAP);
     CHECK(c.nf <= CAL_FILTERS && c.err <= 1.0);
     /* a jagged one: still within 8 filters, close at the centres */
-    static const double J[CAL_BANDS] = { 3, -5, 4, -6, 2, -4, 6, -3, 1, -8 };
+    static const double J[CAL_BANDS] = { 3, -5, 4, -6, 2, -4, 6, -3, 1 };
     memcpy(c.match, J, sizeof J);
     calib_fit(&c);
     CHECK(c.nf <= CAL_FILTERS && max_miss(&c) <= 1.5);
@@ -842,7 +842,13 @@ static void check_fit(void) {
     for (double f = 30; f < 20000; f *= 1.5) CHECK_QUIET(NEAR(preset_db(&k2, f, 48000), preset_db(&all, f, 48000), 1e-9));
     /* the target: 0 to 1 kHz, the centres, held past the last */
     CHECK(calib_target(&c, 500) == 0 && calib_target(&c, 1000) == 0 && NEAR(calib_target(&c, 2000), c.corr[0], 1e-9) &&
-          NEAR(calib_target(&c, 8000), c.corr[6], 1e-9) && calib_target(&c, 20000) == c.corr[9]);
+          NEAR(calib_target(&c, 8000), c.corr[6], 1e-9) && calib_target(&c, 20000) == c.corr[8]);
+}
+
+static const char *default_calib(const char *app) {
+    static char p[PATH_N + 40];
+    snprintf(p, sizeof p, "%s/profiles/Default/calib.txt", app);
+    return p;
 }
 
 static void check_calib_store(void) {
@@ -853,11 +859,21 @@ static void check_calib_store(void) {
     snprintf(path, sizeof path, "%s/profiles/Default/calib.txt.1", app), unlink(path);
     calib_t c = { 0 }, d, e;
     CHECK(!calib_load(&d) && !d.have);
-    static const double M[CAL_BANDS] = { 0, -2, -6, -3, 0, 1, 4, 2, 0, -1.5 };
+    static const double M[CAL_BANDS] = { 0, -2, -6, -3, 0, 1, 4, 2, -1.5 };
     memcpy(c.match, M, sizeof M), c.have = 1, c.strength = 60;
     CHECK(calib_save(&c, 1) && strlen(c.date) == 16);
     CHECK(calib_load(&d) && d.have && d.strength == 60 && !memcmp(d.match, M, sizeof M) && d.nf > 0);
     CHECK(!calib_load_prev(&e));
+    /* one saved when the test went to 16 kHz still loads, the rest as it was and 16 kHz ignored */
+    static const char TO16[] = "date=2026-12-11 21:40\nstrength=60\nmatch2000=0\nmatch2520=-2\nmatch3175=-6\n"
+                               "match4000=-3\nmatch5040=0\nmatch6350=1\nmatch8000=4\nmatch10079=2\n"
+                               "match12699=-1.5\nmatch16000=11\nunheard=16000\n";
+    char *kept = file_get(default_calib(app), 0);
+    calib_t o;
+    CHECK(kept && file_put(default_calib(app), TO16, sizeof TO16 - 1, 0) && calib_load(&o) && !o.unheard && o.strength == 60);
+    CHECK(!memcmp(o.match, M, sizeof M) && !memcmp(o.corr, d.corr, sizeof d.corr) && o.nf == d.nf);
+    CHECK(file_put(default_calib(app), kept, strlen(kept), 0));
+    free(kept);
     /* a second session: the first moves to .1; a strength change keeps it there */
     c.match[2] = -4;
     CHECK(calib_save(&c, 1) && calib_load_prev(&e) && e.match[2] == -6);
@@ -1197,7 +1213,7 @@ static void check_profiles(void) {
     CHECK(strstr(ask("Q2SPOT/1\n8\tpren\t---\t  \n"), "\terror\tThat name has no letters"));
     /* calibrated: its date on its row */
     calib_t c = { 0 };
-    static const double M[CAL_BANDS] = { 0, -2, -6, -3, 0, 1, 4, 2, 0, -1.5 };
+    static const double M[CAL_BANDS] = { 0, -2, -6, -3, 0, 1, 4, 2, -1.5 };
     memcpy(c.match, M, sizeof M), c.have = 1, c.strength = 50;
     CHECK(calib_save(&c, 1));
     ask("Q2SPOT/1\n9\tprofiles\n");
@@ -1205,9 +1221,9 @@ static void check_profiles(void) {
     snprintf(want, sizeof want, "\tIn use \xc2\xb7 Calibrated %.10s\t---\t", c.date);
     CHECK(strstr(reply, want));
     /* the bands not heard are kept with it */
-    c.unheard = 1u << 9 | 1u << 8;
+    c.unheard = 1u << 8 | 1u << 7;
     calib_t uh;
-    CHECK(calib_save(&c, 0) && calib_load(&uh) && uh.unheard == c.unheard && uh.corr[9] == 0 && uh.corr[8] == 0);
+    CHECK(calib_save(&c, 0) && calib_load(&uh) && uh.unheard == c.unheard && uh.corr[8] == 0 && uh.corr[7] == 0);
     c.unheard = 0;
     CHECK(calib_save(&c, 0) && calib_load(&uh) && !uh.unheard);
     /* the list reads a calibration's date and matches without fitting it */
@@ -1559,8 +1575,8 @@ static int in_child(int cut, op_t op, void *arg) {
     return WEXITSTATUS(st);
 }
 
-static const double OLD_M[CAL_BANDS] = { 0, -2, -6, -3, 0, 1, 4, 2, 0, -1.5 };
-static const double NEW_M[CAL_BANDS] = { 0, -1, -4, -5, 0, 2, 3, 1, 0, -2.5 };
+static const double OLD_M[CAL_BANDS] = { 0, -2, -6, -3, 0, 1, 4, 2, -1.5 };
+static const double NEW_M[CAL_BANDS] = { 0, -1, -4, -5, 0, 2, 3, 1, -2.5 };
 #define OLD_STRENGTH 60
 #define NEW_STRENGTH 30
 
