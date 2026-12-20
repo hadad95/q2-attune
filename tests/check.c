@@ -353,12 +353,21 @@ static void check_chain(void) {
     CHECK(jump < 0.5 * 2 * M_PI * 120 / 48000 * 1.6 * 1.5); /* +4 dB is 1.6 times the sine */
 }
 
+/* The app's folder on card, made, and both in use. */
+static void use_app(char *app, size_t n, const char *card, const char *folder) {
+    char cmd[2 * PATH_N];
+    snprintf(app, n, "%s/%s", card, folder);
+    snprintf(cmd, sizeof cmd, "mkdir -p '%s'", app);
+    CHECK(!system(cmd));
+    snprintf(card_dir, sizeof card_dir, "%s", card);
+    paths_init(app);
+}
+
 static void check_store(void) {
     char app[PATH_N], path[PATH_N + 32], *s;
     double v[SLIDERS] = { 1.5, 0, -2, 0, 0, 0, -6, 4 }, w[SLIDERS];
-    snprintf(app, sizeof app, "%s/card/.attune", dir);
-    snprintf(path, sizeof path, "%s/card", dir), mkdir(path, 0755), mkdir(app, 0755);
-    paths_init(app);
+    snprintf(path, sizeof path, "%s/card", dir);
+    use_app(app, sizeof app, path, ".attune");
     tuning_load(w);
     CHECK(tuning_flat(w));
     CHECK(tuning_save(v));
@@ -958,11 +967,10 @@ static void touch(const char *path) {
     if (f) fclose(f);
 }
 
-static void check_preview_song(void) {
-    char app[PATH_N + 16], card[PATH_N], p[PATH_N + 64], want[PATH_N + 128];
+static void check_preview_song(const char *folder) {
+    char app[PATH_N + 32], card[PATH_N], p[PATH_N + 64], want[PATH_N + 128];
     snprintf(card, sizeof card, "%s/card", dir);
-    snprintf(app, sizeof app, "%s/.attune", card);
-    paths_init(app);
+    use_app(app, sizeof app, card, folder);
     snprintf(p, sizeof p, "%s/preview.txt", app), unlink(p);
     reset_eq();
     put("q2-addon.caps", "eq screen audio2 volume player pages\n");
@@ -1098,9 +1106,8 @@ static int listed(const char *name) { /* a profile's name is in the list */
 static void check_profiles(void) {
     char app[PATH_N], path[PATH_N + 64], name[64], *s;
     struct stat st;
-    snprintf(app, sizeof app, "%s/pcard/.attune", dir);
-    snprintf(path, sizeof path, "%s/pcard", dir), mkdir(path, 0755), mkdir(app, 0755);
-    paths_init(app);
+    snprintf(path, sizeof path, "%s/pcard", dir);
+    use_app(app, sizeof app, path, ".attune");
     /* a version before profiles left its files in app_dir: they become Default's, its folder
      * named so */
     snprintf(path, sizeof path, "%s/tuning.txt", app);
@@ -1327,19 +1334,21 @@ static void check_theme(void) {
 
 /* A run leaving within a second of Apply: eq_finish waits for the preset's answer, so it is sent,
  * applied.txt is written, and Pod's own PEQ is kept once, not replaced by Attune's on the next Apply */
-static void check_leave(void) {
-    char card[PATH_N], app[PATH_N + 16], bak[PATH_N + 32], applied[PATH_N + 32], eqp[PATH_N + 32];
-    char done[PATH_N + 32], *b;
+static void check_leave(const char *folder) {
+    char card[PATH_N], app[PATH_N + 32], bak[PATH_N + 32], applied[PATH_N + 48], eqp[PATH_N + 32];
+    char done[PATH_N + 32], exported[PATH_N + 128], *b;
     static const char USER_PEQ[] = "Filter 1: ON PK Fc 3000 Hz Gain -4 dB Q 2\n";
     static const char P1[] = "Filter 1: ON PK Fc 2000 Hz Gain 5 dB Q 1\n";
     static const char P2[] = "Filter 1: ON PK Fc 700 Hz Gain 2 dB Q 1\n";
-    snprintf(card, sizeof card, "%s/card", dir), mkdir(card, 0755);
-    snprintf(app, sizeof app, "%s/.attune", card), mkdir(app, 0755);
+    snprintf(card, sizeof card, "%s/card", dir);
+    use_app(app, sizeof app, card, folder);
     snprintf(bak, sizeof bak, "%s/EQ/before_attune.txt", card), unlink(bak);
     snprintf(applied, sizeof applied, "%s/applied.txt", app), unlink(applied);
     snprintf(eqp, sizeof eqp, "%s/q2-attune.eq", dir), unlink(eqp);
     snprintf(done, sizeof done, "%s/q2-attune.eq.done", dir), unlink(done);
-    paths_init(app);
+    /* Save to EQ folder: the card's, wherever the app is */
+    snprintf(exported, sizeof exported, "%s/EQ/%s", card, export_name()), unlink(exported);
+    CHECK(profile_export(0, (double[SLIDERS]){ 1 }) && !access(exported, F_OK));
 
     /* Q2 Pod: each new request answered, a get giving back its PEQ and any other body replacing it */
     pid_t pid = fork();
@@ -1439,11 +1448,10 @@ static void check_eq_keep(void) {
     static const char OLD[] = "Filter 1: ON PK Fc 800 Hz Gain 3 dB Q 1\n";
     static const char PAIR[] =
         "Filter 1: ON PK Fc 2000 Hz Gain 5 dB Q 1\nFilter 2: ON PK Fc 700 Hz Gain 2 dB Q 1\n";
-    snprintf(card, sizeof card, "%s/keep", dir), mkdir(card, 0755);
-    snprintf(app, sizeof app, "%s/.attune", card), mkdir(app, 0755);
+    snprintf(card, sizeof card, "%s/keep", dir);
+    use_app(app, sizeof app, card, ".attune");
     snprintf(bak, sizeof bak, "%s/EQ/before_attune.txt", card), unlink(bak);
     snprintf(applied, sizeof applied, "%s/applied.txt", app), unlink(applied);
-    paths_init(app);
     eq_t q = { 0 };
 
     /* (a) jack, Bluetooth, jack: the jack's EQ from its first Apply is still Attune's */
@@ -1849,6 +1857,7 @@ int main(void) {
     snprintf(dir, sizeof dir, "/tmp/attune-check.XXXXXX");
     if (!mkdtemp(dir)) return perror("mkdtemp"), 1;
     setenv("ATTUNE_TMP", dir, 1);
+    strcat(strcpy(card_dir, dir), "/card");
     paths_init(dir);
     check_caps();
     check_requests();
@@ -1863,7 +1872,8 @@ int main(void) {
     check_store();
     check_handover();
     check_page_tuning();
-    check_leave();
+    check_leave(".attune");
+    check_leave(".q2/apps/attune"); /* where Q2 Pod 2.0.6 moves it */
     check_eq_keep();
     check_signals();
     check_phases();
@@ -1872,7 +1882,8 @@ int main(void) {
     check_calib_store();
     check_profiles();
     check_theme();
-    check_preview_song();
+    check_preview_song(".attune");
+    check_preview_song(".q2/apps/attune");
     check_player_pause();
     check_recover();
     check_unclean();

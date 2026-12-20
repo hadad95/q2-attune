@@ -311,9 +311,8 @@ static int entry_cmp(const void *a, const void *b) {
 
 /* path, resolved, when it is the card's root or within it, into out (PATH_MAX) */
 static int on_card(const char *path, char *out) {
-    char root[PATH_N], rr[PATH_MAX];
-    card_root(root, sizeof root);
-    if (!realpath(root, rr) || !realpath(path, out)) return 0;
+    char rr[PATH_MAX];
+    if (!realpath(card_dir, rr) || !realpath(path, out)) return 0;
     size_t n = strlen(rr);
     return !strncmp(out, rr, n) && (out[n] == 0 || out[n] == '/');
 }
@@ -396,17 +395,16 @@ static void songs(rep_t *r, const char *dir, int from) {
 
 /* "song": the song playing, then the card's root; "song DIR": that folder; a cursor last. */
 static void song_level(rep_t *r, int args, char **a) {
-    char root[PATH_N], path[PATH_N], title[256];
+    char path[PATH_N], title[256];
     const char *dir = args && a[0][0] == '/' ? a[0] : 0;
     const char *cur = args && a[args - 1][0] != '/' ? a[args - 1] : 0;
     int from = cur ? atoi(cur) : 0;
-    card_root(root, sizeof root);
     if (!dir && !from && playing_song(path, sizeof path, title, sizeof title, 0, 0)) {
         char name[256];
         song_name(path, name, sizeof name);
         row(r, "action", "pick", "Use the song playing now", *title ? title : name, path);
     }
-    songs(r, dir ? dir : root, from < 0 ? 0 : from);
+    songs(r, dir ? dir : card_dir, from < 0 ? 0 : from);
 }
 
 static void pick(rep_t *r, const char *path) {

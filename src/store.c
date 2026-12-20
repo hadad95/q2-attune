@@ -338,13 +338,6 @@ int song_file(const char *name) {
     return 0;
 }
 
-void card_root(char *out, size_t n) {
-    /* the card's root is the app folder's parent: /mnt/mmc/.attune -> /mnt/mmc */
-    snprintf(out, n, "%s", app_dir);
-    char *slash = strrchr(out, '/');
-    if (slash && slash != out) *slash = 0;
-}
-
 /* ---- Pod's PEQ before Attune's -------------------------------------------------------------- */
 
 #define APPLIED_FILE "applied.txt"   /* in app_dir: the EQs Attune's Applies left, newest first */
@@ -386,8 +379,7 @@ int peq_backup(const char *peq, int *saved) {
     while (applied && !ours && (e = applied_next(&p, &n))) ours = same_eq(e, n, peq);
     free(applied);
     if (ours) return 1;
-    card_root(dir, PATH_N);
-    strcat(dir, "/EQ");
+    snprintf(dir, sizeof dir, "%s/EQ", card_dir);
     mkdir(dir, 0755);
     snprintf(path, sizeof path, "%s/" BACKUP_FILE, dir);
     int ok = file_put(path, peq, strlen(peq), 1);
@@ -624,8 +616,7 @@ const char *export_name(void) {
 
 int profile_export(const calib_t *c, const double v[SLIDERS]) {
     char dir[PATH_N + 4], path[PATH_N + 72], text[4096];
-    card_root(dir, PATH_N);
-    strcat(dir, "/EQ"); /* /mnt/mmc/EQ, where Pod's EQ page imports from */
+    snprintf(dir, sizeof dir, "%s/EQ", card_dir); /* /mnt/mmc/EQ, where Pod's EQ page imports from */
     mkdir(dir, 0755);
     snprintf(path, sizeof path, "%s/%s", dir, export_name());
     int ok = profile_text(c, v, text, sizeof text) && file_put(path, text, strlen(text), 1);

@@ -12,9 +12,10 @@
 
 /* ---- common.c ------------------------------------------------------------------------------ */
 
-/* Where things are. app_dir is the app's card folder (/mnt/mmc/.attune), from run; tmp_dir holds
- * Q2 Pod's files (/tmp). On the host, $ATTUNE_TMP moves tmp_dir, for the checks. */
-extern char app_dir[256], tmp_dir[256];
+/* Where things are. app_dir is the app's card folder (/mnt/mmc/.q2/apps/attune, or
+ * /mnt/mmc/.attune before Q2 Pod 2.0.6), from run; tmp_dir holds Q2 Pod's files (/tmp); card_dir is
+ * the card (/mnt/mmc). On the host, $ATTUNE_TMP moves tmp_dir and the checks set card_dir. */
+extern char app_dir[256], tmp_dir[256], card_dir[256];
 void paths_init(const char *dir);
 
 /* path's bytes, malloc'd and NUL-terminated, *n their count when n is given; 0 when it can't be
@@ -127,7 +128,6 @@ int song_file(const char *name);                       /* 1 for an audio file's 
  * title, its place in the file (s; a CUE track's start added) and its track's end in the file (0:
  * the file's end). 1 when there is one. */
 int playing_song(char *path, size_t n, char *title, size_t tn, double *at_s, double *end_s);
-void card_root(char *out, size_t n);                   /* app_dir's parent: /mnt/mmc */
 int card_full(void);          /* 1 when the card has less than 256 KB free */
 const char *write_error(void); /* why a write failed, for a toast: the card full, or not */
 /* The active profile's calib.txt: 1 when there is a whole one, its filters fitted (calib_fit). */

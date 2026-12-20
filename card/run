@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installed as /mnt/mmc/.attune/run. Q2 Pod runs it when Attune's page opens (a card app, q2-pod's
+# In the app's card folder, .q2/apps/attune/ or .attune/. Q2 Pod runs it when Attune's page opens (a card app, q2-pod's
 # patch/addon.c), and waits for it, so it returns at once. The page's server runs from /tmp, never
 # the card: the binary and this launcher are copied there first and the card's copy of this
 # script is left at once (exec), so nothing keeps the card busy and USB storage can always take

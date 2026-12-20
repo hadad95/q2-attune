@@ -11,7 +11,7 @@
 
 #define FILE_MAX (1u << 20)
 
-char app_dir[256] = "/mnt/mmc/.attune", tmp_dir[256] = "/tmp";
+char app_dir[256] = "/mnt/mmc/.attune", tmp_dir[256] = "/tmp", card_dir[256] = "/mnt/mmc";
 
 void paths_init(const char *dir) {
     if (dir && *dir && strlen(dir) < sizeof app_dir) strcpy(app_dir, dir);

@@ -22,13 +22,13 @@ Calibrate is inspired by AudioDore's SoundEQ Dore, and Tuning by HiBy's MSEB. At
 **By hand:**
 
 1. Download `attune.zip` from the [latest release](https://github.com/hadad95/q2-attune/releases/latest), or build it (below).
-2. Copy the `.attune` folder to the root of the Q2's card, through a card reader or the Q2's USB storage mode. On the card it's `/mnt/mmc/.attune/`.
+2. Copy the `.attune` folder to the root of the Q2's card, through a card reader or the Q2's USB storage mode. On the card it's `/mnt/mmc/.attune/`. Q2 Pod 2.0.6 and later then moves it, with everything in it, to `/mnt/mmc/.q2/apps/attune/`.
 
 Then, on the Q2, open **Library → Apps → Attune**.
 
-To update by hand, copy the new `.attune` folder over the old one, without deleting the old one first: your profiles and calibrations are in it.
+To update by hand, copy what's in the new `.attune` folder over what's in the old one, without deleting the old one first: your profiles and calibrations are in it. If the card has `.q2/apps/attune/`, that's the old one: Q2 Pod ignores a new `.attune` folder beside it.
 
-Updating from the App Store keeps them too. **Removing Attune there deletes them**, with the rest of the folder: to keep them, copy `.attune/profiles/` off the card first.
+Updating from the App Store keeps them too. **Removing Attune there deletes them**, with the rest of the folder: to keep them, copy the `profiles` folder off the card first, from `.q2/apps/attune/` or `.attune/`.
 
 ## Using it
 
@@ -96,7 +96,7 @@ Tuning pauses your music and plays the song chosen in the **Preview song** row o
 
 ## Files on the card
 
-In `/mnt/mmc/.attune/`:
+In `/mnt/mmc/.q2/apps/attune/`, or `/mnt/mmc/.attune/` before Q2 Pod 2.0.6:
 
 | File | Holds |
 |---|---|
