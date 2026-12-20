@@ -1,5 +1,7 @@
 # Changelog
 
+- **1.2.1**:
+  - On Q2 Pod 2.0.6 and later, Attune moves from `.attune` to `.q2/apps/attune` on the card, with your profiles and calibrations. On older versions it stays where it is.
 - **1.2.0**:
   - Calibrate: each comparison now starts with a clear difference, about 6 dB, and closes in from both sides. The match is the middle of the range that sounds the same to you, so differences too small to hear no longer skew the result. Before, the first **Same** ended a comparison wherever it was. The test takes about 5 minutes.
   - Calibrate: the highest tone is now 12.5 kHz. Many people can barely hear 16 kHz, so it seemed too quiet and was boosted for the wrong reason. Calibrations you already have still work, without their 16 kHz result: press **Apply** again to update Pod's EQ.
