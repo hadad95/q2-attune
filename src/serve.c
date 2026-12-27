@@ -22,7 +22,7 @@ static const char PAGE[] =
     "info\t\tAttune moved to Ear Lab\tThis app no longer tunes anything\t\t\n"
     "info\t\t1. Install or update Ear Lab\tIn Library \xe2\x86\x92 App Store\t\t\n"
     "info\t\t2. Open Ear Lab, then Tuning\tCheck that Profile has your profiles\t\t\n"
-    "info\t\t3. Then remove Attune\tNot before: that deletes your profiles\t\t\n";
+    "info\t\t3. Then remove Attune\tNot before step 2: it deletes your profiles\t\t\n";
 
 static volatile sig_atomic_t quit;
 static void on_term(int sig) {
