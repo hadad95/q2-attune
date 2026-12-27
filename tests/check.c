@@ -57,7 +57,7 @@ static void check_page(void) {
     CHECK(!strncmp(page, "Q2SPOT/1\n4294967295\tok\t\t\n", 25));
     CHECK(!strcmp(ask("Q2SPOT/1\n4294967295\tmenu\t50\n"), page)); /* with a cursor: the same page */
     CHECK(strstr(page, "\tAttune moved to Ear Lab\t") && strstr(page, "Install or update Ear Lab"));
-    const char *open = strstr(page, "Open Ear Lab once"), *leave = strstr(page, "Then remove Attune");
+    const char *open = strstr(page, "Open Ear Lab, then Tuning\tCheck that Profile has your profiles"), *leave = strstr(page, "Then remove Attune");
     CHECK(open && leave && open < leave); /* removing first loses the profiles */
     int rows = 0;
     for (char *line = strchr(strchr(page, '\n') + 1, '\n') + 1, *next; *line; line = next, ++rows) {
