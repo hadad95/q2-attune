@@ -1,9 +1,9 @@
 #!/bin/sh
 # The Q2 sysroot the Makefile builds against: the Q2's own runtime libraries from Q2 Pod 2.0.0's
 # rootfs (with FFmpeg 4.2's, for Voice), and Debian buster's headers for them (glibc 2.28, Linux,
-# ALSA); and in rootfs/ the rootfs's libraries and ALSA config whole, for make check-q2 under
-# qemu-mipsel. Every download is pinned by its sha256. Adapted from lampsonlnguyen/q2-ambient's
-# tools/sysroot.sh (GPL-3.0).
+# ALSA); and in rootfs/ the rootfs's libraries and ALSA config whole, to run a build under
+# qemu-mipsel. Attune now uses glibc alone. Every download is pinned by its sha256. Adapted from
+# lampsonlnguyen/q2-ambient's tools/sysroot.sh (GPL-3.0).
 # Needs curl, tar, dpkg-deb and unsquashfs. Usage: tools/sysroot.sh [dir], default ~/.cache/q2/sysroot.
 set -eu
 out=${1:-"$HOME/.cache/q2/sysroot"}

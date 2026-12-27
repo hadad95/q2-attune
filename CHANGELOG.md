@@ -1,5 +1,9 @@
 # Changelog
 
+- **1.2.2**: Attune moved to [Ear Lab](https://github.com/hadad95/q2-ear-lab), with its sliders, Calibrate and profiles.
+  - Attune's page now only says so, and how to move. It no longer tunes anything.
+  - Updating Attune from the App Store also installs Ear Lab, if you don't have it.
+  - Your profiles and calibrations stay on the card, where Ear Lab copies them from. Pod's EQ keeps what you last applied.
 - **1.2.1**:
   - On Q2 Pod 2.0.6 and later, Attune moves from `.attune` to `.q2/apps/attune` on the card, with your profiles and calibrations. On older versions it stays where it is.
 - **1.2.0**:
